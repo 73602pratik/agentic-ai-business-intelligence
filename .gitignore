@@ -1,0 +1,86 @@
+
+# ==============================
+# Environment Variables & Secrets
+# ==============================
+.env
+.env.*
+!.env.example
+
+*.pem
+*.key
+credentials.json
+secrets.json
+
+# ==============================
+# Python & Virtual Environments
+# ==============================
+.venv/
+venv/
+env/
+ai_agent/
+
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# ==============================
+# Testing & Code Quality
+# ==============================
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# ==============================
+# Databricks
+# ==============================
+.databricks/
+.databrickscfg
+
+# ==============================
+# Raw Datasets
+# ==============================
+**/data/raw/*
+!**/data/raw/.gitkeep
+
+*.xlsx
+*.xls
+*.parquet
+
+# ==============================
+# Local Databases
+# ==============================
+*.db
+*.sqlite
+*.sqlite3
+
+# ==============================
+# MLflow & AI Artifacts
+# ==============================
+mlruns/
+mlartifacts/
+
+# ==============================
+# Logs
+# ==============================
+*.log
+logs/
+
+# ==============================
+# Frontend (Future Development)
+# ==============================
+node_modules/
+.next/
+out/
+
+# ==============================
+# IDE & Operating System
+# ==============================
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+.ipynb_checkpoints/
