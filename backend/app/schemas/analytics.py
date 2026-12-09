@@ -1,0 +1,226 @@
+
+"""Request and response schemas for business analytics."""
+
+from datetime import date
+from decimal import Decimal
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class AnalyticsRequest(BaseModel):
+    """Incoming business analytics request."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    metric: str = Field(
+        min_length=1,
+        max_length=100,
+        examples=["net_revenue"],
+        description="Approved business metric identifier.",
+    )
+
+    start_date: date = Field(
+        examples=["2011-01-01"],
+        description="Inclusive start date.",
+    )
+
+    end_date_exclusive: date = Field(
+        examples=["2012-01-01"],
+        description="Exclusive end date.",
+    )
+
+    @model_validator(mode="after")
+    def validate_date_range(self) -> "AnalyticsRequest":
+        """Validate the requested analytical period."""
+
+        if self.start_date >= self.end_date_exclusive:
+            raise ValueError(
+                "End date must be after start date."
+            )
+
+        return self
+
+
+class MetricInfo(BaseModel):
+    """Information about an available business metric."""
+
+    metric_id: str
+    name: str
+    domain: str
+    description: str
+    unit: str
+
+
+class AnalyticsResponse(BaseModel):
+    """Structured response containing analytical results."""
+
+    status: Literal["success", "no_data"]
+
+    # Business metric information
+    metric_id: str
+    metric_name: str
+    description: str
+
+    # Analytical result
+    value: Decimal | int | None
+    unit: str
+
+    # Requested period
+    start_date: date
+    end_date_exclusive: date
+
+    # Query information
+    matched_records: int = Field(ge=0)
+    sql: str
+
+    # Historical data coverage
+    source_start_date: date
+    source_end_date: date
+
+    coverage_warning: str | None = None
+
+
+
+class ChatRequest(BaseModel):
+    """Natural-language business question."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    question: str = Field(
+        min_length=1,
+        max_length=2000,
+        examples=[
+            "What was our revenue in 2011?"
+        ],
+    )
+
+
+
+class AnalyticsIntent(BaseModel):
+    """Validated interpretation of a business question."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+        str_strip_whitespace=True,
+    )
+
+    status: Literal[
+        "query",
+        "clarification",
+        "unsupported",
+    ]
+
+    metric: str | None = Field(
+        min_length=1,
+        max_length=100,
+    )
+
+    start_date: date | None
+
+    end_date_exclusive: date | None
+
+    message: str | None = Field(
+        min_length=1,
+        max_length=500,
+    )
+
+    @model_validator(mode="after")
+    def validate_intent(self) -> "AnalyticsIntent":
+        """Validate consistency between intent fields."""
+
+        if self.status == "query":
+
+            if self.message is not None:
+                raise ValueError(
+                    "Query intent must have a null message."
+                )
+
+            # Reuse existing AnalyticsRequest validation
+            self.to_analytics_request()
+
+        else:
+
+            if (
+                self.metric is not None
+                or self.start_date is not None
+                or self.end_date_exclusive is not None
+            ):
+                raise ValueError(
+                    "Non-query intents must have null "
+                    "metric and date fields."
+                )
+
+            if not self.message:
+                raise ValueError(
+                    "Non-query intents require a message."
+                )
+
+        return self
+
+    def to_analytics_request(self) -> AnalyticsRequest:
+        """Convert a query intent into an analytics request."""
+
+        if self.status != "query":
+            raise ValueError(
+                "Only query intents can be executed."
+            )
+
+        return AnalyticsRequest.model_validate(
+            self.model_dump(
+                include={
+                    "metric",
+                    "start_date",
+                    "end_date_exclusive",
+                }
+            )
+        )
+
+
+class ChatResponse(BaseModel):
+    """Response from the AI analytics assistant."""
+
+    status: Literal[
+        "success",
+        "no_data",
+        "clarification",
+        "unsupported",
+    ]
+
+    question: str
+
+    answer: str
+
+    intent: AnalyticsIntent
+
+    analytics: AnalyticsResponse | None = None
+
+class SupervisorDecision(BaseModel):
+    """Validated routing decision from the supervisor."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+        str_strip_whitespace=True,
+    )
+
+    selected_agent: Literal[
+        "sales",
+        "customer",
+        "product",
+        "forecast",
+        "unsupported",
+    ]
+
+    routing_reason: str = Field(
+        min_length=1,
+        max_length=300,
+    )
+

@@ -1,0 +1,456 @@
+
+version: "1.0"
+
+business:
+  name: Online Retail Analytics
+  currency: GBP
+  fact_grain: One retained revenue-eligible invoice line
+
+  source_coverage:
+    start_date: "2009-12-01"
+    end_date: "2011-12-09"
+
+  default_revenue_metric: net_revenue
+
+# ==========================================
+# APPROVED TABLES AND RELATIONSHIPS
+# ==========================================
+
+tables:
+
+  f:
+    name: workspace.retail_gold.fact_sales
+    description: Central sales transaction fact table
+
+    columns:
+      - sales_line_key
+      - invoice_no
+      - product_key
+      - customer_key
+      - country_key
+      - date_key
+      - invoice_date
+      - transaction_date
+      - transaction_type
+      - is_cancellation
+      - quantity
+      - unit_price
+      - line_value
+      - gross_sales
+      - return_value
+      - signed_revenue
+      - units_sold
+      - units_returned
+      - currency
+
+  p:
+    name: workspace.retail_gold.dim_product
+    description: Product and stock-code information
+    relationship: many_to_one
+    join: f.product_key = p.product_key
+
+    columns:
+      - product_key
+      - stock_code
+      - description
+
+  c:
+    name: workspace.retail_gold.dim_customer
+    description: Customer identity information
+    relationship: many_to_one
+    join: f.customer_key = c.customer_key
+
+    columns:
+      - customer_key
+      - customer_id
+      - is_unknown
+
+  g:
+    name: workspace.retail_gold.dim_country
+    description: Geographical business information
+    relationship: many_to_one
+    join: f.country_key = g.country_key
+
+    columns:
+      - country_key
+      - country_name
+      - is_unknown
+
+  d:
+    name: workspace.retail_gold.dim_date
+    description: Calendar and time dimensions
+    relationship: many_to_one
+    join: f.date_key = d.date_key
+
+    columns:
+      - date_key
+      - calendar_date
+      - year
+      - quarter
+      - month
+      - month_name
+      - year_month
+      - day_of_month
+      - day_name
+      - week_number
+      - is_weekend
+
+# ==========================================
+# BUSINESS DIMENSIONS
+# ==========================================
+
+
+dimensions:
+
+  country:
+    expression: g.country_name
+    table: g
+    value_type: string
+    allowed_operators:
+      - eq
+      - ne
+      - in
+      - not_in
+
+  product:
+    expression: p.stock_code
+    table: p
+    value_type: string
+    allowed_operators:
+      - eq
+      - ne
+      - in
+      - not_in
+
+  product_description:
+    expression: p.description
+    table: p
+    value_type: string
+    allowed_operators:
+      - eq
+      - ne
+      - in
+      - not_in
+      - is_null
+      - is_not_null
+
+  customer:
+    expression: c.customer_id
+    table: c
+    value_type: string
+    allowed_operators:
+      - eq
+      - ne
+      - in
+      - not_in
+      - is_null
+      - is_not_null
+
+  year:
+    expression: d.year
+    table: d
+    value_type: integer
+    allowed_operators:
+      - eq
+      - ne
+      - gt
+      - gte
+      - lt
+      - lte
+      - in
+      - not_in
+
+  quarter:
+    expression: d.quarter
+    table: d
+    value_type: integer
+    allowed_operators:
+      - eq
+      - ne
+      - gt
+      - gte
+      - lt
+      - lte
+      - in
+      - not_in
+
+  month:
+    expression: d.year_month
+    table: d
+    value_type: year_month
+    allowed_operators:
+      - eq
+      - ne
+      - gt
+      - gte
+      - lt
+      - lte
+      - in
+      - not_in
+
+  date:
+    expression: d.calendar_date
+    table: d
+    value_type: date
+    allowed_operators:
+      - eq
+      - ne
+      - gt
+      - gte
+      - lt
+      - lte
+      - in
+      - not_in
+
+# ==========================================
+# BUSINESS METRICS
+# ==========================================
+
+metrics:
+
+  net_revenue:
+    name: Net Revenue
+    domain: sales
+    description: >
+      Eligible gross sales minus eligible
+      cancellation credits.
+
+    expression: SUM(f.signed_revenue)
+    unit: GBP
+
+    aliases:
+      - revenue
+      - net sales
+      - total revenue
+      - sales revenue
+
+  gross_sales:
+    name: Gross Sales
+    domain: sales
+    description: >
+      Total value of eligible positive sales lines
+      before cancellation credits.
+
+    expression: SUM(f.gross_sales)
+    unit: GBP
+
+    aliases:
+      - gross revenue
+      - gross sales value
+
+  return_value:
+    name: Cancellation Credit Value
+    domain: sales
+    description: >
+      Absolute monetary value of eligible
+      cancellation credits.
+
+    expression: SUM(f.return_value)
+    unit: GBP
+
+    aliases:
+      - return value
+      - cancellation value
+      - refunded amount
+
+  total_orders:
+    name: Total Orders
+    domain: sales
+    description: >
+      Distinct invoice numbers containing
+      eligible positive sales.
+
+    expression: >
+      COUNT(DISTINCT CASE
+      WHEN f.transaction_type = 'SALE'
+      THEN f.invoice_no END)
+
+    unit: orders
+
+    aliases:
+      - order count
+      - number of orders
+
+  unique_customers:
+    name: Unique Purchasing Customers
+    domain: customer
+    description: >
+      Distinct known customers who made
+      eligible positive purchases.
+
+    expression: >
+      COUNT(DISTINCT CASE
+      WHEN f.transaction_type = 'SALE'
+      AND f.customer_key != 'UNKNOWN'
+      THEN f.customer_key END)
+
+    unit: customers
+
+    aliases:
+      - customer count
+      - total customers
+      - unique buyers
+
+  units_sold:
+    name: Units Sold
+    domain: sales
+    description: >
+      Total positive quantity from eligible
+      sales lines.
+
+    expression: SUM(f.units_sold)
+    unit: units
+
+    aliases:
+      - quantity sold
+      - sales volume
+
+  units_returned:
+    name: Units Credited
+    domain: sales
+    description: >
+      Absolute quantity associated with eligible
+      cancellation credits.
+
+    expression: SUM(f.units_returned)
+    unit: units
+
+    aliases:
+      - returned units
+      - return quantity
+
+  average_order_value:
+    name: Average Order Value
+    domain: sales
+    description: >
+      Gross sales divided by distinct eligible
+      sales invoices.
+
+    expression: >
+      SUM(f.gross_sales) /
+      NULLIF(
+        COUNT(DISTINCT CASE
+        WHEN f.transaction_type = 'SALE'
+        THEN f.invoice_no END),
+        0
+      )
+
+    unit: GBP
+
+    aliases:
+      - aov
+      - average basket value
+
+  return_value_rate:
+    name: Return Value Rate
+    domain: sales
+    description: >
+      Eligible cancellation credit value as a
+      percentage of gross sales.
+
+    expression: >
+      100.0 * SUM(f.return_value) /
+      NULLIF(SUM(f.gross_sales), 0)
+
+    unit: percent
+
+    aliases:
+      - return rate by value
+      - cancellation value percentage
+
+# ==========================================
+# BUSINESS RULES
+# ==========================================
+
+business_rules:
+
+  - Revenue means net revenue unless the user
+    explicitly requests gross sales.
+
+  - All monetary values are expressed in GBP.
+
+  - Missing customer IDs must not exclude
+    eligible transactions from revenue.
+
+  - Unknown customers must be excluded from
+    customer-specific metrics.
+
+  - Cancellation credits are negative
+    contributions to net revenue.
+
+  - Only SALE transactions count toward
+    purchasing orders and customers.
+
+  - Distinct order and customer counts are
+    non-additive across dimensions.
+
+  - Compare quarters using both year and quarter.
+
+  - Historical customer inactivity must use an
+    explicit reference date or dataset end date.
+
+  - December 2011 contains incomplete monthly data.
+
+  - Stock codes can include non-merchandise charges.
+
+  - Retained within-sheet duplicate candidates
+    remain subject to further business review.
+
+  - Cancellation credits do not prove that
+    a physical product was returned or cash refunded.
+
+  - Grouped average order value represents gross
+    sales in the group per matching sales invoice.
+
+# ==========================================
+# UNSUPPORTED BUSINESS METRICS
+# ==========================================
+
+unsupported_metrics:
+
+  profit: Product cost data is unavailable.
+
+  profit_margin: Product cost and expense data are unavailable.
+
+  inventory_balance: Opening and closing inventory data are unavailable.
+
+  market_share: Competitor and total market sales data are unavailable.
+
+  current_revenue: The available dataset is historical.
+
+# ==========================================
+# APPROVED QUERY EXAMPLES
+# ==========================================
+
+examples:
+
+  - question: What was our net revenue in 2011?
+    metric: net_revenue
+    sql: >
+      SELECT SUM(f.signed_revenue) AS net_revenue
+      FROM workspace.retail_gold.fact_sales f
+      WHERE f.transaction_date >= DATE '2011-01-01'
+      AND f.transaction_date < DATE '2012-01-01'
+
+  - question: Which five countries generated the most revenue?
+    metric: net_revenue
+    sql: >
+      SELECT g.country_name,
+             SUM(f.signed_revenue) AS net_revenue
+      FROM workspace.retail_gold.fact_sales f
+      JOIN workspace.retail_gold.dim_country g
+      ON f.country_key = g.country_key
+      GROUP BY g.country_name
+      ORDER BY net_revenue DESC, g.country_name
+      LIMIT 5
+
+  - question: Show monthly revenue trends.
+    metric: net_revenue
+    sql: >
+      SELECT d.year_month,
+             SUM(f.signed_revenue) AS net_revenue
+      FROM workspace.retail_gold.fact_sales f
+      JOIN workspace.retail_gold.dim_date d
+      ON f.date_key = d.date_key
+      GROUP BY d.year_month
+      ORDER BY d.year_month
