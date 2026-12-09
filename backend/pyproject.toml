@@ -1,0 +1,82 @@
+
+[project]
+name = "agentic-ai-business-intelligence"
+version = "0.1.0"
+description = "Enterprise Agentic AI Business Intelligence Backend"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+
+dependencies = [
+    "databricks-langchain>=0.23.0",
+    "databricks-sdk>=0.171.0",
+    "databricks-sql-connector>=4.10.0",
+    "fastapi>=0.165.0",
+    "langchain>=1.5.2",
+    "langchain-openai>=1.8.5",
+    "langgraph>=1.2.25",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "python-dotenv>=1.2.4",
+    "pyyaml>=6.0.4",
+    "sqlglot>=30.38.0",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+]
+
+[tool.uv]
+package = false
+
+# ==============================
+# Ruff Configuration
+# ==============================
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "I",
+    "B",
+    "UP",
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+# ==============================
+# Pytest Configuration
+# ==============================
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-ra"
+pythonpath = ["."]
+
+# ==============================
+# Mypy Configuration
+# ==============================
+
+[tool.mypy]
+python_version = "3.12"
+check_untyped_defs = true
+disallow_untyped_defs = true
+warn_unused_ignores = true
+warn_return_any = true
+pretty = true
+show_error_codes = true
