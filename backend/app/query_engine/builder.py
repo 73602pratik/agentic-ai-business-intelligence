@@ -145,14 +145,6 @@ def build_query(plan: QueryPlan) -> BuiltQuery:
     # Validate business semantics
     plan = validate_query_plan(plan)
 
-    # Custom sorting and ranking are implemented
-    # in the next development step.
-    if plan.order_by is not None or plan.limit is not None:
-        raise QueryBuildError(
-            "Custom sorting and ranking "
-            "are not implemented yet."
-        )
-
     catalog = load_catalog()
 
     metric = catalog.metrics[plan.metric]
@@ -281,24 +273,67 @@ def build_query(plan: QueryPlan) -> BuiltQuery:
         "WHERE " + "\n  AND ".join(where_conditions)
     )
 
-    # Add grouping
+    # ======================================
+    # GROUPING, SORTING AND RANKING
+    # ======================================
     if group_by_columns:
-
         sql_parts.append(
             "GROUP BY\n    "
             + ",\n    ".join(group_by_columns)
         )
 
-        # Stable default ordering
-        sql_parts.append(
-            "ORDER BY "
-            + ", ".join(
-                f"{column} ASC"
-                for column in group_by_columns
-            )
+    order_by_columns: list[str] = []
+
+    # Custom sorting
+    if plan.order_by is not None:
+        direction = (
+            "DESC"
+            if plan.order_direction == "desc"
+            else "ASC"
         )
 
-        # Apply configured default result limit
+        # Sort by the selected business metric
+        if plan.order_by == plan.metric:
+            sort_expression = metric.expression
+        # Sort by a selected dimension
+        elif plan.order_by in plan.dimensions:
+            sort_expression = (
+                catalog.dimensions[
+                    plan.order_by
+                ].expression
+            )
+        else:
+            raise QueryBuildError(
+                "Invalid sorting field."
+            )
+
+        order_by_columns.append(
+            f"{sort_expression} "
+            f"{direction} NULLS LAST"
+        )
+
+    # Add stable secondary sorting
+    for dimension in plan.dimensions:
+        if dimension == plan.order_by:
+            continue
+
+        expression = (
+            catalog.dimensions[
+                dimension
+            ].expression
+        )
+        order_by_columns.append(
+            f"{expression} ASC NULLS LAST"
+        )
+
+    if order_by_columns:
+        sql_parts.append(
+            "ORDER BY "
+            + ", ".join(order_by_columns)
+        )
+
+    # Apply configured result limit to grouped queries
+    if plan.is_grouped:
         sql_parts.append(
             f"LIMIT {plan.effective_limit}"
         )

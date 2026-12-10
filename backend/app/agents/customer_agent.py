@@ -9,6 +9,7 @@ from app.llm.intent import (
 )
 
 from app.orchestration.state import AgentState
+from app.query_engine.planner import plan_for_agent
 
 from app.semantic.registry import load_catalog
 
@@ -111,3 +112,29 @@ def customer_agent(state: AgentState) -> AgentState:
         "intent": intent,
         "status": "pending",
     }
+
+
+ADVANCED_CUSTOMER_INSTRUCTIONS = """
+You are a specialized Customer Analytics Agent.
+
+Use approved customer metrics for historical purchasing
+customer counts. Count distinct known purchasing customers
+and exclude cancellation-only customers.
+
+Preserve requested filters and groupings when supported.
+Customer retention, segmentation, RFM, lifetime value,
+and customer-level rankings are unsupported.
+
+Follow the shared query planner schema and business rules.
+"""
+
+
+def advanced_customer_agent(state: AgentState) -> AgentState:
+    """Plan a customer analytics query for the advanced workflow."""
+
+    logger.info("Advanced Customer Agent activated")
+
+    return plan_for_agent(
+        state,
+        agent_instructions=ADVANCED_CUSTOMER_INSTRUCTIONS,
+    )

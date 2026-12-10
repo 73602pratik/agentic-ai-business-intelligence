@@ -1,166 +1,406 @@
 
-"""LangGraph workflow for multi-agent business analytics."""
+"""Advanced LangGraph workflow for business intelligence."""
 
 import logging
 
+from decimal import Decimal
 from typing import Literal
 
-from langgraph.graph import StateGraph, START, END
+from langgraph.graph import (
+    StateGraph,
+    START,
+    END,
+)
 
-from app.orchestration.state import AgentState, AgentType
+from app.orchestration.state import (
+    AgentState,
+    AgentType,
+)
 
 from app.agents.supervisor import supervisor_agent
-from app.agents.sales_agent import sales_agent
-from app.agents.customer_agent import customer_agent
-from app.agents.product_agent import product_agent
+
+from app.agents.sales_agent import advanced_sales_agent
+
+from app.agents.customer_agent import advanced_customer_agent
+
+from app.agents.product_agent import advanced_product_agent
+
 from app.agents.forecast_agent import forecast_agent
 
-from app.services.analytics_service import (
-    AnalyticsService,
-    format_analytics_answer,
-)
+from app.schemas.query_plan import QueryPlanningDecision
+
+from app.schemas.analytics import AdvancedAnalyticsResponse
+
+from app.query_engine.builder import build_query
+
+from app.query_engine.validator import validate_query
+
+from app.query_engine.executor import execute_validated_query
 
 from app.llm.intent import IntentValidationError
 
 
 logger = logging.getLogger(__name__)
 
-analytics_service = AnalyticsService()
-
 
 # ==========================================
 # 1. SUPERVISOR ROUTING
 # ==========================================
 
-def route_to_agent(state: AgentState) -> AgentType:
-    """Select the appropriate specialized agent."""
+def route_to_agent(
+    state: AgentState,
+) -> AgentType:
 
     return state["selected_agent"]
 
 
 # ==========================================
-# 2. ANALYTICS ROUTING
+# 2. ROUTE AFTER ADVANCED AGENT
 # ==========================================
 
 def route_after_agent(
     state: AgentState,
-) -> Literal["execute", "finish"]:
-    """Determine whether database execution is required."""
+) -> Literal["prepare", "finish"]:
 
-    intent = state.get("intent")
+    decision = state.get("planning_decision")
 
-    if intent is None:
+    if decision is None:
+
         raise IntentValidationError(
-            "Agent did not produce an analytical intent."
+            "Query planning decision is missing."
         )
 
-    if intent.status == "query":
-        return "execute"
+    if decision.status == "query":
+        return "prepare"
 
     return "finish"
 
 
 # ==========================================
-# 3. ANALYTICS EXECUTION NODE
+# 3. BUILD AND VALIDATE SQL
 # ==========================================
 
-def execute_analytics(state: AgentState) -> AgentState:
-    """Execute a validated analytical request."""
-
-    logger.info("Analytics execution node activated")
-
-    intent = state.get("intent")
-
-    if intent is None or intent.status != "query":
-        raise IntentValidationError(
-            "A valid query intent is required."
-        )
-
-    request = intent.to_analytics_request()
-
-    result = analytics_service.execute_metric(request)
+def prepare_advanced_query(
+    state: AgentState,
+) -> AgentState:
 
     logger.info(
-        "Analytics completed | metric=%s | status=%s",
-        result.metric_id,
-        result.status,
+        "Advanced SQL preparation node activated"
+    )
+
+    decision = state.get("planning_decision")
+
+    if (
+        decision is None
+        or decision.status != "query"
+        or decision.plan is None
+    ):
+
+        raise IntentValidationError(
+            "A valid analytical query plan is required."
+        )
+
+    plan = decision.plan
+
+    query = build_query(plan)
+
+    validated_query = validate_query(
+        plan,
+        query,
     )
 
     return {
-        "analytics": result,
+        "validated_query": validated_query,
+        "status": "pending",
+        "error": None,
+    }
+
+
+# ==========================================
+# 4. DATABASE EXECUTION NODE
+# ==========================================
+
+def execute_advanced_query(
+    state: AgentState,
+) -> AgentState:
+
+    logger.info(
+        "Advanced database execution node activated"
+    )
+
+    decision = state.get("planning_decision")
+
+    query = state.get("validated_query")
+
+    if (
+        decision is None
+        or decision.status != "query"
+        or decision.plan is None
+        or query is None
+    ):
+
+        raise IntentValidationError(
+            "Validated query execution inputs are missing."
+        )
+
+    result = execute_validated_query(
+        plan=decision.plan,
+        query=query,
+    )
+
+    return {
+        "advanced_analytics": result,
         "status": result.status,
         "error": None,
     }
 
 
 # ==========================================
-# 4. RESPONSE GENERATION NODE
+# 5. FORMAT BUSINESS VALUES
 # ==========================================
 
-def generate_response(state: AgentState) -> AgentState:
-    """Generate the final business response."""
+def format_metric_value(
+    value,
+    unit: str,
+) -> str:
 
-    logger.info("Response generation node activated")
+    if value is None:
+        return "Unavailable"
 
-    intent = state.get("intent")
+    number = Decimal(str(value))
 
-    if intent is None:
-        raise IntentValidationError(
-            "Cannot generate response without an intent."
-        )
+    if unit == "GBP":
 
-    # Handle unsupported and clarification requests
-    if intent.status != "query":
+        return f"£{number:,.2f}"
 
-        return {
-            "answer": intent.message or "Unable to process.",
-            "status": intent.status,
-            "analytics": None,
-        }
+    if unit.lower() == "percent":
 
-    # Retrieve the actual database result
-    result = state.get("analytics")
+        return f"{number:,.2f}%"
 
-    if result is None:
-        raise IntentValidationError(
-            "Analytical result is missing."
-        )
+    if unit.lower() in {
+        "orders",
+        "customers",
+        "units",
+    }:
 
-    # Generate a deterministic business answer
-    answer = format_analytics_answer(result)
+        return f"{number:,.0f} {unit}"
 
-    logger.info(
-        "Response generated | status=%s",
-        result.status,
+    return f"{number:,} {unit}"
+
+
+# ==========================================
+# 6. FORMAT ANALYTICAL RESPONSE
+# ==========================================
+
+def format_advanced_answer(
+    result: AdvancedAnalyticsResponse,
+) -> str:
+
+    period = (
+        f"{result.start_date} to "
+        f"{result.end_date_exclusive} (exclusive)"
     )
 
+    # No data available
+    if result.status == "no_data":
+
+        answer = (
+            f"{result.metric_name} is unavailable "
+            f"for the requested period: {period}."
+        )
+
+    # Scalar aggregation
+    elif not result.dimensions:
+
+        value = result.rows[0][result.metric_id]
+
+        formatted_value = format_metric_value(
+            value,
+            result.unit,
+        )
+
+        answer = (
+            f"{result.metric_name} for the period "
+            f"{period} was {formatted_value}."
+        )
+
+    # Grouped analytical results
+    else:
+
+        dimension_names = ", ".join(
+            result.dimensions
+        )
+
+        answer = (
+            f"{result.metric_name} grouped by "
+            f"{dimension_names} for the period "
+            f"{period}.\n\n"
+            f"Returned {result.row_count} result rows."
+        )
+
+        # Display a preview of up to five rows
+        for index, row in enumerate(
+            result.rows[:5],
+            start=1,
+        ):
+
+            labels = " | ".join(
+                str(row.get(dimension))
+                if row.get(dimension) is not None
+                else "Unknown"
+                for dimension in result.dimensions
+            )
+
+            formatted_value = format_metric_value(
+                row[result.metric_id],
+                result.unit,
+            )
+
+            answer += (
+                f"\n{index}. {labels}: "
+                f"{formatted_value}"
+            )
+
+        if result.row_count > 5:
+
+            answer += (
+                "\n\nAdditional returned rows are "
+                "available in the analytical result table."
+            )
+
+        if result.row_limit_reached:
+
+            answer += (
+                "\n\nThe configured result limit "
+                "was reached."
+            )
+
+    # Historical coverage warning
+    if result.coverage_warning:
+
+        answer += (
+            f"\n\nNote: {result.coverage_warning} "
+            f"Available data covers "
+            f"{result.source_start_date} to "
+            f"{result.source_end_date}."
+        )
+
+    return answer
+
+
+# ==========================================
+# 7. FINAL RESPONSE GENERATION
+# ==========================================
+
+def generate_response(
+    state: AgentState,
+) -> AgentState:
+
+    logger.info(
+        "Advanced response generation activated"
+    )
+
+    decision = state.get("planning_decision")
+
+    # Convert legacy unsupported/forecast responses
+    # into the advanced planning response format.
+    if decision is None:
+
+        intent = state.get("intent")
+
+        if (
+            intent is None
+            or intent.status not in {
+                "unsupported",
+                "clarification",
+            }
+        ):
+
+            raise IntentValidationError(
+                "Final analytical decision is missing."
+            )
+
+        decision = QueryPlanningDecision(
+            status=intent.status,
+            plan=None,
+            message=(
+                intent.message
+                or "This request is not supported."
+            ),
+        )
+
+    # Handle clarification or unsupported questions
+    if decision.status != "query":
+
+        return {
+            "planning_decision": decision,
+            "status": decision.status,
+            "answer": decision.message,
+            "advanced_analytics": None,
+        }
+
+    # Handle successful analytical execution
+    result = state.get("advanced_analytics")
+
+    if result is None:
+
+        raise IntentValidationError(
+            "Advanced analytical result is missing."
+        )
+
+    answer = format_advanced_answer(result)
+
     return {
+        "planning_decision": decision,
         "answer": answer,
         "status": result.status,
     }
 
 
 # ==========================================
-# 5. INITIALIZE GRAPH
+# 8. INITIALIZE WORKFLOW
 # ==========================================
 
 workflow = StateGraph(AgentState)
 
 
 # ==========================================
-# 6. REGISTER NODES
+# 9. REGISTER NODES
 # ==========================================
 
-workflow.add_node("supervisor", supervisor_agent)
-
-workflow.add_node("sales", sales_agent)
-workflow.add_node("customer", customer_agent)
-workflow.add_node("product", product_agent)
-workflow.add_node("forecast", forecast_agent)
+workflow.add_node(
+    "supervisor",
+    supervisor_agent,
+)
 
 workflow.add_node(
-    "execute_analytics",
-    execute_analytics,
+    "sales",
+    advanced_sales_agent,
+)
+
+workflow.add_node(
+    "customer",
+    advanced_customer_agent,
+)
+
+workflow.add_node(
+    "product",
+    advanced_product_agent,
+)
+
+workflow.add_node(
+    "forecast",
+    forecast_agent,
+)
+
+workflow.add_node(
+    "prepare_advanced_query",
+    prepare_advanced_query,
+)
+
+workflow.add_node(
+    "execute_advanced_query",
+    execute_advanced_query,
 )
 
 workflow.add_node(
@@ -170,14 +410,17 @@ workflow.add_node(
 
 
 # ==========================================
-# 7. WORKFLOW ENTRY POINT
+# 10. ENTRY POINT
 # ==========================================
 
-workflow.add_edge(START, "supervisor")
+workflow.add_edge(
+    START,
+    "supervisor",
+)
 
 
 # ==========================================
-# 8. SUPERVISOR CONDITIONAL ROUTING
+# 11. SUPERVISOR CONDITIONAL ROUTING
 # ==========================================
 
 workflow.add_conditional_edges(
@@ -194,27 +437,36 @@ workflow.add_conditional_edges(
 
 
 # ==========================================
-# 9. DOMAIN AGENT CONDITIONAL ROUTING
+# 12. ANALYTICAL AGENT ROUTING
 # ==========================================
 
-for agent in ["sales", "customer"]:
+for agent in [
+    "sales",
+    "customer",
+    "product",
+]:
 
     workflow.add_conditional_edges(
         agent,
         route_after_agent,
         {
-            "execute": "execute_analytics",
+            "prepare": "prepare_advanced_query",
             "finish": "generate_response",
         },
     )
 
 
 # ==========================================
-# 10. RESPONSE GENERATION EDGES
+# 13. DATABASE EXECUTION FLOW
 # ==========================================
 
 workflow.add_edge(
-    "product",
+    "prepare_advanced_query",
+    "execute_advanced_query",
+)
+
+workflow.add_edge(
+    "execute_advanced_query",
     "generate_response",
 )
 
@@ -224,20 +476,13 @@ workflow.add_edge(
 )
 
 workflow.add_edge(
-    "execute_analytics",
     "generate_response",
+    END,
 )
 
 
 # ==========================================
-# 11. TERMINATION POINT
-# ==========================================
-
-workflow.add_edge("generate_response", END)
-
-
-# ==========================================
-# 12. COMPILE GRAPH
+# 14. COMPILE GRAPH
 # ==========================================
 
 graph = workflow.compile()

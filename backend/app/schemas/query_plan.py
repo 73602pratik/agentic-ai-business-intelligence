@@ -251,3 +251,58 @@ class QueryPlan(BaseModel):
             if self.limit is not None
             else DEFAULT_ROW_LIMIT
         )
+
+# ==========================================
+# LLM QUERY PLANNING RESPONSE
+# ==========================================
+
+class QueryPlanningDecision(BaseModel):
+    """Validated response from the LLM query planner."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+        str_strip_whitespace=True,
+    )
+
+    status: Literal[
+        "query",
+        "clarification",
+        "unsupported",
+    ]
+
+    plan: QueryPlan | None
+
+    message: str | None = Field(
+        min_length=1,
+        max_length=500,
+    )
+
+    @model_validator(mode="after")
+    def validate_decision(self) -> "QueryPlanningDecision":
+
+        if self.status == "query":
+
+            if self.plan is None:
+                raise ValueError(
+                    "Query status requires a query plan."
+                )
+
+            if self.message is not None:
+                raise ValueError(
+                    "Query status requires a null message."
+                )
+
+        else:
+
+            if self.plan is not None:
+                raise ValueError(
+                    "Non-query status requires a null plan."
+                )
+
+            if not self.message:
+                raise ValueError(
+                    "A clarification or explanation is required."
+                )
+
+        return self
