@@ -1,10 +1,12 @@
 
 """Request and response schemas for business analytics."""
 
+from __future__ import annotations
+
 from datetime import date
 from decimal import Decimal
 from typing import Literal
-
+from app.schemas.query_plan import QueryPlanningDecision
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
@@ -185,7 +187,9 @@ class AnalyticsIntent(BaseModel):
 
 
 class ChatResponse(BaseModel):
-    """Response from the AI analytics assistant."""
+    """Response from the advanced multi-agent BI assistant."""
+
+    model_config = ConfigDict(extra="forbid")
 
     status: Literal[
         "success",
@@ -198,9 +202,20 @@ class ChatResponse(BaseModel):
 
     answer: str
 
-    intent: AnalyticsIntent
+    selected_agent: Literal[
+        "sales",
+        "customer",
+        "product",
+        "forecast",
+        "unsupported",
+    ]
 
-    analytics: AnalyticsResponse | None = None
+    routing_reason: str
+
+    planning_decision: QueryPlanningDecision
+
+    analytics: AdvancedAnalyticsResponse | None = None
+
 
 class SupervisorDecision(BaseModel):
     """Validated routing decision from the supervisor."""
@@ -224,3 +239,51 @@ class SupervisorDecision(BaseModel):
         max_length=300,
     )
 
+
+# ==========================================
+# ADVANCED ANALYTICAL RESPONSE
+# ==========================================
+
+AnalyticsCell = str | int | float | Decimal | None
+
+
+class AdvancedAnalyticsResponse(BaseModel):
+    """Result of an advanced analytical SQL query."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["success", "no_data"]
+
+    # Business metadata
+    metric_id: str
+    metric_name: str
+    description: str
+    unit: str
+
+    # Analytical dimensions
+    dimensions: list[str]
+
+    # Dynamic result table
+    columns: list[str]
+    rows: list[dict[str, AnalyticsCell]]
+
+    row_count: int = Field(ge=0)
+
+    # Result limits
+    result_limit: int = Field(ge=1)
+    row_limit_reached: bool = False
+
+    # Requested period
+    start_date: date
+    end_date_exclusive: date
+
+    # Dataset coverage
+    source_start_date: date
+    source_end_date: date
+
+    coverage_warning: str | None = None
+
+    # SQL metadata
+    sql: str
+
+    execution_time_ms: float = Field(ge=0)

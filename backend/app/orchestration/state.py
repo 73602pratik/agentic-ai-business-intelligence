@@ -1,15 +1,21 @@
 
-"""Shared state for the multi-agent analytics workflow."""
+"""Shared state for the multi-agent BI workflow."""
 
 from typing import Literal, TypedDict
 
 from app.schemas.analytics import (
     AnalyticsIntent,
     AnalyticsResponse,
+    AdvancedAnalyticsResponse,
 )
 
+from app.schemas.query_plan import (
+    QueryPlanningDecision,
+)
 
-# Available agent types
+from app.query_engine.builder import BuiltQuery
+
+
 AgentType = Literal[
     "sales",
     "customer",
@@ -20,27 +26,28 @@ AgentType = Literal[
 
 
 class AgentState(TypedDict, total=False):
-    """Shared information between LangGraph nodes."""
 
-    # Original user question
+    # User input
     question: str
 
     # Supervisor routing
     selected_agent: AgentType
-
-    # Reason behind agent selection
     routing_reason: str
 
-    # Validated analytical intent
+    # Legacy analytical state
     intent: AnalyticsIntent
-
-    # Database execution result
     analytics: AnalyticsResponse | None
+
+    # Advanced query engine
+    planning_decision: QueryPlanningDecision
+
+    validated_query: BuiltQuery | None
+
+    advanced_analytics: AdvancedAnalyticsResponse | None
 
     # Final response
     answer: str
 
-    # Workflow status
     status: Literal[
         "pending",
         "success",
@@ -50,5 +57,4 @@ class AgentState(TypedDict, total=False):
         "error",
     ]
 
-    # Error information
     error: str | None

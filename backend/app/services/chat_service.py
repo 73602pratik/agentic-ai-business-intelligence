@@ -1,121 +1,145 @@
 
-"""Natural-language business analytics service."""
+"""Advanced multi-agent chat service."""
 
-from decimal import Decimal
-
-from app.llm.intent import interpret_question
+import logging
 
 from app.schemas.analytics import (
     ChatRequest,
     ChatResponse,
-    AnalyticsResponse,
 )
 
-from app.services.analytics_service import (AnalyticsService, format_analytics_answer)
+from app.orchestration.state import AgentState
+
+from app.orchestration.workflow import graph
+
+from app.llm.intent import IntentValidationError
+
+from app.query_engine.builder import QueryBuildError
+
+from app.query_engine.validator import SQLValidationError
+
+from app.semantic.registry import SemanticValidationError
+
+
+logger = logging.getLogger(__name__)
 
 
 class ChatService:
-    """Coordinate LLM interpretation and business analytics."""
+    """Execute the advanced BI workflow."""
 
-    def __init__(self):
+    def chat(
+        self,
+        request: ChatRequest,
+    ) -> ChatResponse:
 
-        self.analytics_service = AnalyticsService()
-
-    def chat(self, request: ChatRequest) -> ChatResponse:
-        """Process a natural-language business question."""
-
-        # 1. Interpret and validate the question
-        intent = interpret_question(request.question)
-
-        # 2. Handle non-query intents
-        if intent.status != "query":
-
-            return ChatResponse(
-                status=intent.status,
-                question=request.question,
-                answer=intent.message or "Unable to process.",
-                intent=intent,
-                analytics=None,
-            )
-
-        # 3. Convert intent into an analytics request
-        analytics_request = intent.to_analytics_request()
-
-        # 4. Execute the approved business query
-        result = self.analytics_service.execute_metric(
-            analytics_request
+        logger.info(
+            "Advanced multi-agent workflow started"
         )
 
-        # 5. Generate a grounded business answer
-        answer = format_analytics_answer(result)
+        initial_state: AgentState = {
+            "question": request.question,
+            "status": "pending",
+        }
 
-        # 6. Return structured chat response
-        return ChatResponse(
-            status=result.status,
-            question=request.question,
-            answer=answer,
-            intent=intent,
-            analytics=result,
-        )
+        # Execute LangGraph workflow
+        try:
 
-    @staticmethod
-    def format_answer(result: AnalyticsResponse) -> str:
-        """Format verified analytical results into readable text."""
+            result = graph.invoke(initial_state)
 
-        if result.status == "no_data" or result.value is None:
+        except (
+            QueryBuildError,
+            SQLValidationError,
+            SemanticValidationError,
+        ) as exc:
 
-            answer = (
-                f"{result.metric_name} is unavailable "
-                "for the requested period."
+            logger.warning(
+                "Query rejected | type=%s",
+                type(exc).__name__,
             )
+
+            raise IntentValidationError(
+                "The generated analytical query "
+                "failed validation."
+            ) from exc
+
+        # Retrieve final state
+        decision = result.get("planning_decision")
+
+        analytics = result.get("advanced_analytics")
+
+        status = result.get("status")
+
+        answer = result.get("answer")
+
+        selected_agent = result.get("selected_agent")
+
+        routing_reason = result.get("routing_reason")
+
+        # Validate final workflow result
+        if decision is None:
+
+            raise IntentValidationError(
+                "Query planning decision is missing."
+            )
+
+        if not isinstance(answer, str) or not answer.strip():
+
+            raise IntentValidationError(
+                "Workflow answer is missing."
+            )
+
+        if status not in {
+            "success",
+            "no_data",
+            "clarification",
+            "unsupported",
+        }:
+
+            raise IntentValidationError(
+                "Invalid workflow status."
+            )
+
+        if selected_agent is None or not routing_reason:
+
+            raise IntentValidationError(
+                "Agent routing information is missing."
+            )
+
+        if status in {"success", "no_data"}:
+
+            if (
+                decision.status != "query"
+                or analytics is None
+                or analytics.status != status
+            ):
+
+                raise IntentValidationError(
+                    "Inconsistent analytical result."
+                )
 
         else:
 
-            value = Decimal(str(result.value))
+            if (
+                decision.status != status
+                or analytics is not None
+            ):
 
-            # Format monetary values
-            if result.unit == "GBP":
-
-                formatted_value = f"£{value:,.2f}"
-
-            # Format percentages
-            elif result.unit.lower() == "percent":
-
-                formatted_value = f"{value:,.2f}%"
-
-            # Format counts and quantities
-            elif result.unit.lower() in {
-                "orders",
-                "customers",
-                "units",
-            }:
-
-                formatted_value = (
-                    f"{value:,.0f} {result.unit}"
+                raise IntentValidationError(
+                    "Inconsistent planning result."
                 )
 
-            else:
+        logger.info(
+            "Workflow completed | agent=%s | status=%s",
+            selected_agent,
+            status,
+        )
 
-                formatted_value = (
-                    f"{value:,} {result.unit}"
-                )
-
-            answer = (
-                f"{result.metric_name} for the period "
-                f"from {result.start_date} to "
-                f"{result.end_date_exclusive} "
-                f"(exclusive) was {formatted_value}."
-            )
-
-        # Include historical coverage limitations
-        if result.coverage_warning:
-
-            answer += (
-                "\n\n"
-                f"Note: {result.coverage_warning} "
-                f"Available data covers "
-                f"{result.source_start_date} to "
-                f"{result.source_end_date}."
-            )
-
-        return answer
+        return ChatResponse(
+            status=status,
+            question=request.question,
+            answer=answer,
+            selected_agent=selected_agent,
+            routing_reason=routing_reason,
+            planning_decision=decision,
+            analytics=analytics,
+        )

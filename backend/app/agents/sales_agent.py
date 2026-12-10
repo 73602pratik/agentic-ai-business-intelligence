@@ -11,7 +11,7 @@ from app.llm.intent import (
 from app.orchestration.state import AgentState
 
 from app.semantic.registry import load_catalog
-
+from app.query_engine.planner import plan_for_agent
 
 logger = logging.getLogger(__name__)
 
@@ -97,4 +97,42 @@ def sales_agent(state: AgentState) -> AgentState:
         "intent": intent,
         "status": "pending",
     }
-    
+
+
+ADVANCED_SALES_INSTRUCTIONS = """
+You are a specialized Sales Analytics Agent.
+
+Focus on historical business performance, including:
+
+- Net revenue and gross sales
+- Order volume
+- Units sold
+- Average order value
+- Cancellation credits
+- Cancellation credit rates
+- Country-level sales performance
+- Monthly and quarterly sales trends
+
+Use approved grouping dimensions and filters whenever
+required by the question.
+
+Do not confuse gross sales with net revenue.
+
+Do not calculate profit because cost data is unavailable.
+
+Preserve all requested analytical conditions.
+
+Follow the shared query planner schema and business rules.
+"""
+
+
+def advanced_sales_agent(
+    state: AgentState,
+) -> AgentState:
+
+    logger.info("Advanced Sales Agent activated")
+
+    return plan_for_agent(
+        state,
+        agent_instructions=ADVANCED_SALES_INSTRUCTIONS,
+    )
