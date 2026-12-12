@@ -142,35 +142,97 @@ def execute_validated_query(
     # 4. DATABASE EXECUTION
     # ======================================
 
+    execution_stage = "connection"
     try:
+
+        connection_start = perf_counter()
 
         with get_connection() as connection:
 
+            connection_time_ms = (
+                perf_counter() - connection_start
+            ) * 1000
+
+            logger.info(
+                "Databricks connection established | "
+                "connection_ms=%.2f",
+                connection_time_ms,
+            )
+
+            # Create cursor
+            cursor_start = perf_counter()
+
+            execution_stage = "cursor_creation"
             with connection.cursor() as cursor:
 
+                cursor_time_ms = (
+                    perf_counter() - cursor_start
+                ) * 1000
+
+                # Execute validated SQL
+                query_start = perf_counter()
+
+                execution_stage = "query_execution"
                 cursor.execute(
                     trusted_query.sql,
                     parameters=trusted_query.parameters,
                 )
 
-                # Retrieve database column names
+                query_time_ms = (
+                    perf_counter() - query_start
+                ) * 1000
+
+                # Retrieve result metadata and rows
+                execution_stage = "result_fetching"
+                fetch_start = perf_counter()
+
                 columns = [
                     column[0]
                     for column in cursor.description
                 ]
 
-                # Defensive fetch limit
                 raw_rows = cursor.fetchmany(
-                    plan.effective_limit + 1
+                    plan.fetch_limit
                 )
 
-    except Exception as exc:
+                fetch_time_ms = (
+                    perf_counter() - fetch_start
+                ) * 1000
 
-        logger.error(
-            "Advanced SQL execution failed | type=%s",
-            type(exc).__name__,
+                execution_stage = "resource_cleanup"
+                cleanup_start = perf_counter()
+
+        # Both context managers have finished
+        cleanup_time_ms = (
+            perf_counter() - cleanup_start
+        ) * 1000
+
+        logger.info(
+            "Databricks execution metrics | "
+            "connection_ms=%.2f | "
+            "cursor_ms=%.2f | "
+            "query_ms=%.2f | "
+            "fetch_ms=%.2f | "
+            "cleanup_ms=%.2f | "
+            "rows=%s",
+            connection_time_ms,
+            cursor_time_ms,
+            query_time_ms,
+            fetch_time_ms,
+            cleanup_time_ms,
+            len(raw_rows),
         )
 
+    except Exception as exc:
+        logger.error(
+            "Advanced SQL execution failed | "
+            "stage=%s | "
+            "metric=%s | "
+            "exception_type=%s",
+            execution_stage,
+            plan.metric,
+            type(exc).__name__,
+        )
         raise AnalyticsExecutionError(
             "Unable to execute the analytical query."
         ) from exc
@@ -191,11 +253,26 @@ def execute_validated_query(
             "Database returned unexpected result columns."
         )
 
-    if len(raw_rows) > plan.effective_limit:
+    # Validate the internal fetch boundary
+
+    if len(raw_rows) > plan.fetch_limit:
 
         raise AnalyticsExecutionError(
-            "Database result exceeded the approved limit."
+        "Query exceeded the approved fetch limit."
         )
+
+
+    # Detect additional matching rows
+
+    has_more_rows = (
+    plan.is_grouped
+    and len(raw_rows) > plan.effective_limit
+    )
+
+
+# Remove the additional detection row
+
+    raw_rows = raw_rows[:plan.effective_limit]
 
     # ======================================
     # 6. CONVERT ROWS INTO JSON-READY DATA
@@ -297,4 +374,5 @@ def execute_validated_query(
         sql=trusted_query.sql,
 
         execution_time_ms=execution_time_ms,
+        has_more_rows=has_more_rows,
     )

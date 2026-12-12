@@ -274,7 +274,7 @@ def validate_limit(
             "LIMIT must be an integer literal."
         )
 
-    if int(value.this) != plan.effective_limit:
+    if int(value.this) != plan.fetch_limit:
 
         raise SQLValidationError(
             "LIMIT does not match the approved query plan."

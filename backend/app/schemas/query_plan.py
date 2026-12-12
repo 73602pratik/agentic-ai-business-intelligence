@@ -251,7 +251,13 @@ class QueryPlan(BaseModel):
             if self.limit is not None
             else DEFAULT_ROW_LIMIT
         )
+    @property
+    def fetch_limit(self) -> int:
 
+        if not self.is_grouped:
+            return 1
+
+        return self.effective_limit + 1
 # ==========================================
 # LLM QUERY PLANNING RESPONSE
 # ==========================================

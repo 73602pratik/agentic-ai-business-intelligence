@@ -268,12 +268,12 @@ def format_advanced_answer(
                 "available in the analytical result table."
             )
 
-        if result.row_limit_reached:
+        if result.has_more_rows:
 
             answer += (
-                "\n\nThe configured result limit "
-                "was reached."
-            )
+                f"\n\nShowing {result.row_count} results. "
+                "Additional matching results are available."
+        )
 
     # Historical coverage warning
     if result.coverage_warning:
@@ -287,6 +287,13 @@ def format_advanced_answer(
 
     return answer
 
+    # The configured result limit was reached.
+    if result.has_more_rows:
+
+        answer += (
+        f"\n\nShowing {result.row_count} results. "
+        "Additional matching results are available."
+        )
 
 # ==========================================
 # 7. FINAL RESPONSE GENERATION

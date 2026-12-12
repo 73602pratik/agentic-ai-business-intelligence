@@ -4,13 +4,16 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI,Request
 
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.semantic.registry import load_catalog
 
+from uuid import uuid4
+from time import perf_counter
 
+from fastapi.responses import JSONResponse
 # Load application configuration
 settings = get_settings()
 
@@ -59,6 +62,51 @@ app = FastAPI(
     debug=False,
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def request_middleware(
+    request: Request,
+    call_next,
+):
+    request_id = uuid4().hex
+    request.state.request_id = request_id
+    start_time = perf_counter()
+
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+
+        logger.exception(
+        "Unexpected request failure | "
+        "request_id=%s | type=%s",
+        request_id,
+        type(exc).__name__,
+    )
+        response = JSONResponse(
+            status_code=500,
+            content={
+                "detail": {
+                    "code": "INTERNAL_SERVER_ERROR",
+                    "message": "An unexpected error occurred.",
+                    "request_id": request_id,
+                }
+            },
+        )
+
+    duration_ms = (perf_counter() - start_time) * 1000
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Response-Time-MS"] = f"{duration_ms:.2f}"
+
+    logger.info(
+        "HTTP request completed | request_id=%s | method=%s | "
+        "status=%s | duration_ms=%.2f",
+        request_id,
+        request.method,
+        response.status_code,
+        duration_ms,
+    )
+    return response
 
 
 # Register all versioned API routes

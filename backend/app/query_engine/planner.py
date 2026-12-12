@@ -2,20 +2,19 @@
 """Natural-language query planning using the configured LLM."""
 
 import logging
-
+from datetime import timedelta
 from pydantic import ValidationError
 
 from app.schemas.query_plan import (
     QueryPlanningDecision,
 )
-
+from app.schemas.query_plan import QueryPlan
 from app.semantic.registry import (
     validate_query_plan,
     SemanticValidationError,
 )
 from app.orchestration.state import AgentState
 from app.llm.gateway import invoke_llm
-
 from app.llm.prompts import (
     build_query_planner_prompt,
 )
@@ -74,6 +73,106 @@ def validate_planner_response(
 # 2. GENERATE QUERY PLAN
 # ==========================================
 
+def optimize_query_plan(plan: QueryPlan) -> QueryPlan:
+
+    # Validate the original plan
+    validate_query_plan(plan)
+
+    optimized_filters = []
+    seen_filters = set()
+
+    removed_duplicates = 0
+    removed_year_filters = 0
+
+    # Determine all years covered by the primary date range
+    first_year = plan.start_date.year
+
+    last_year = (
+        plan.end_date_exclusive - timedelta(days=1)
+    ).year
+
+    covered_years = set(
+        range(first_year, last_year + 1)
+    )
+
+    for query_filter in plan.filters:
+
+        # ======================================
+        # 1. REMOVE IDENTICAL DUPLICATE FILTERS
+        # ======================================
+
+        filter_key = query_filter.model_dump_json()
+
+        if filter_key in seen_filters:
+
+            removed_duplicates += 1
+            continue
+
+        seen_filters.add(filter_key)
+
+        # ======================================
+        # 2. REMOVE REDUNDANT YEAR FILTERS
+        # ======================================
+
+        if query_filter.dimension == "year":
+
+            if query_filter.operator == "eq":
+
+                allowed_years = {
+                    query_filter.value
+                }
+
+                if covered_years.issubset(allowed_years):
+
+                    removed_year_filters += 1
+                    continue
+
+            elif query_filter.operator == "in":
+
+                allowed_years = set(
+                    query_filter.value
+                )
+
+                if covered_years.issubset(allowed_years):
+
+                    removed_year_filters += 1
+                    continue
+
+        # Preserve all other filters
+        optimized_filters.append(query_filter)
+
+    # ======================================
+    # 3. REBUILD THE OPTIMIZED QUERY PLAN
+    # ======================================
+
+    plan_data = plan.model_dump()
+
+    plan_data["filters"] = [
+        query_filter.model_dump()
+        for query_filter in optimized_filters
+    ]
+
+    optimized_plan = QueryPlan.model_validate(
+        plan_data
+    )
+
+    # Validate the optimized plan again
+    validate_query_plan(optimized_plan)
+
+    logger.info(
+        "Query plan optimization completed | "
+        "original_filters=%s | "
+        "optimized_filters=%s | "
+        "duplicates_removed=%s | "
+        "redundant_year_filters_removed=%s",
+        len(plan.filters),
+        len(optimized_plan.filters),
+        removed_duplicates,
+        removed_year_filters,
+    )
+
+    return optimized_plan
+
 def plan_question(
     question: str,
     *,
@@ -116,6 +215,18 @@ def plan_question(
     decision = validate_planner_response(
         response.content
     )
+    # Optimize validated analytical query plans
+
+    if decision.status == "query" and decision.plan is not None:
+        optimized_plan = optimize_query_plan(
+            decision.plan
+        )
+
+        decision = QueryPlanningDecision.model_validate({
+            "status": "query",
+            "plan": optimized_plan.model_dump(),
+            "message": None,
+        })
 
     # Log validated query information
     if decision.plan is not None:

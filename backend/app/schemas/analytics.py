@@ -215,6 +215,8 @@ class ChatResponse(BaseModel):
     planning_decision: QueryPlanningDecision
 
     analytics: AdvancedAnalyticsResponse | None = None
+    cache_hit: bool = False
+    cache_age_seconds: float | None = Field(default=None,ge=0,)
 
 
 class SupervisorDecision(BaseModel):
@@ -272,6 +274,7 @@ class AdvancedAnalyticsResponse(BaseModel):
     # Result limits
     result_limit: int = Field(ge=1)
     row_limit_reached: bool = False
+    has_more_rows: bool
 
     # Requested period
     start_date: date

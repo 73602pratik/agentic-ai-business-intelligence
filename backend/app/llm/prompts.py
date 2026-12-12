@@ -401,6 +401,10 @@ For ambiguous questions:
 - status = clarification
 - plan = null
 - message = a concise clarification question
+Ask only for missing information required to run the query.
+Preserve any filter already supplied in the question.
+For example, for "What about the United Kingdom only?", ask
+"Which metric and time period would you like to analyze for the United Kingdom?"
 
 For unsupported questions:
 - status = unsupported
@@ -409,6 +413,32 @@ For unsupported questions:
 
 Return exactly one valid JSON object.
 Do not include Markdown, code fences or commentary.
+
+DATE RANGE PRESERVATION RULES:
+
+- Always preserve the date range explicitly requested
+  by the user.
+
+- Never shorten, clip, or adjust an explicitly requested
+  date range to match the available dataset coverage.
+
+- Dataset coverage is informational. The execution layer
+  is responsible for reporting incomplete historical data.
+
+- If the user requests January 1 to December 31, 2011,
+  use start_date = 2011-01-01 and
+  end_date_exclusive = 2012-01-01.
+
+- If the dataset ends on December 9, 2011, still preserve
+  the requested end_date_exclusive = 2012-01-01.
+
+- Use the dataset's complete historical coverage as the
+  default date range only when the user does not specify
+  a time period.
+
+- Convert explicitly requested inclusive end dates into
+  exclusive end dates by adding one calendar day.
+  
 """
 
 

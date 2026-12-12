@@ -4,7 +4,6 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
-
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -64,6 +63,12 @@ class Settings(BaseSettings):
 
     DATABRICKS_TOKEN: SecretStr | None = None
 
+    QUERY_TIMEOUT_SECONDS: int = Field(
+        default=60,
+        ge=1,
+        le=172800,
+    )
+
     LLM_DATABRICKS_ENDPOINT: str = ""
 
     LLM_DATABRICKS_AUTH: Literal["cli", "pat"] = "cli"
@@ -80,6 +85,37 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    # ======================================
+    # QUERY CACHE CONFIGURATION
+    # ======================================
+
+    QUERY_CACHE_ENABLED: bool = False
+
+    QUERY_CACHE_TTL_SECONDS: int = Field(default=300,ge=1,le=3600,)
+
+    QUERY_CACHE_MAX_ENTRIES: int = Field(default=128,ge=1,le=1000,)
+    
+    # ======================================
+    # POSTGRESQL CONFIGURATION
+    # ======================================
+
+    POSTGRES_HOST: str = "localhost"
+
+    POSTGRES_PORT: int = Field(default=5432,ge=1,le=65535,)
+
+    POSTGRES_DB: str = "agentic_ai"
+
+    POSTGRES_USER: str = "agentic_bi_user"
+
+    POSTGRES_PASSWORD: SecretStr | None = None
+
+    POSTGRES_POOL_SIZE: int = Field(default=5,ge=1,)
+
+    POSTGRES_MAX_OVERFLOW: int = Field(default=5,ge=0,)
+
+    POSTGRES_POOL_TIMEOUT: int = Field(default=30,ge=1,)
+
+    POSTGRES_CONNECT_TIMEOUT: int = Field(default=5,ge=1,)
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

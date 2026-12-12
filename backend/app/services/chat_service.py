@@ -7,6 +7,11 @@ from app.schemas.analytics import (
     ChatRequest,
     ChatResponse,
 )
+from collections import OrderedDict
+from threading import Lock
+from time import monotonic
+
+from app.core.config import get_settings
 
 from app.orchestration.state import AgentState
 
@@ -23,6 +28,52 @@ from app.semantic.registry import SemanticValidationError
 
 logger = logging.getLogger(__name__)
 
+_query_cache: OrderedDict[str, tuple[float, ChatResponse]] = OrderedDict()
+_query_cache_lock = Lock()
+
+
+def get_cached_response(question: str) -> ChatResponse | None:
+    settings = get_settings()
+    if not settings.QUERY_CACHE_ENABLED:
+        return None
+
+    with _query_cache_lock:
+        entry = _query_cache.get(question)
+        if entry is None:
+            return None
+
+        stored_at, response = entry
+        age_seconds = monotonic() - stored_at
+        if age_seconds >= settings.QUERY_CACHE_TTL_SECONDS:
+            del _query_cache[question]
+            return None
+
+        _query_cache.move_to_end(question)
+
+    return response.model_copy(
+        deep=True,
+        update={"cache_hit": True, "cache_age_seconds": round(age_seconds, 3)},
+    )
+
+
+def store_cached_response(question: str, response: ChatResponse) -> None:
+    settings = get_settings()
+    if not settings.QUERY_CACHE_ENABLED:
+        return
+
+    # Cache only successful analytical responses.
+    if response.status != "success" or response.analytics is None:
+        return
+
+    snapshot = response.model_copy(deep=True)
+    with _query_cache_lock:
+        _query_cache[question] = (monotonic(), snapshot)
+        _query_cache.move_to_end(question)
+        while len(_query_cache) > settings.QUERY_CACHE_MAX_ENTRIES:
+            _query_cache.popitem(last=False)
+
+        logger.info("Query response cached | entries=%s", len(_query_cache))
+
 
 class ChatService:
     """Execute the advanced BI workflow."""
@@ -31,6 +82,16 @@ class ChatService:
         self,
         request: ChatRequest,
     ) -> ChatResponse:
+
+        cached_response = get_cached_response(request.question)
+        if cached_response is not None:
+            logger.info(
+                "Query cache HIT | age_seconds=%.3f",
+                cached_response.cache_age_seconds,
+            )
+            return cached_response
+
+        logger.info("Query cache MISS | executing workflow")
 
         logger.info(
             "Advanced multi-agent workflow started"
@@ -134,7 +195,7 @@ class ChatService:
             status,
         )
 
-        return ChatResponse(
+        response = ChatResponse(
             status=status,
             question=request.question,
             answer=answer,
@@ -143,3 +204,5 @@ class ChatService:
             planning_decision=decision,
             analytics=analytics,
         )
+        store_cached_response(request.question, response)
+        return response

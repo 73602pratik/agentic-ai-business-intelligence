@@ -335,7 +335,7 @@ def build_query(plan: QueryPlan) -> BuiltQuery:
     # Apply configured result limit to grouped queries
     if plan.is_grouped:
         sql_parts.append(
-            f"LIMIT {plan.effective_limit}"
+            f"LIMIT {plan.fetch_limit}"
         )
 
     # ======================================
