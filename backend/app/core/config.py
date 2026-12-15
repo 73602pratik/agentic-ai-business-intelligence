@@ -94,7 +94,7 @@ class Settings(BaseSettings):
     QUERY_CACHE_TTL_SECONDS: int = Field(default=300,ge=1,le=3600,)
 
     QUERY_CACHE_MAX_ENTRIES: int = Field(default=128,ge=1,le=1000,)
-    
+
     # ======================================
     # POSTGRESQL CONFIGURATION
     # ======================================
@@ -116,7 +116,11 @@ class Settings(BaseSettings):
     POSTGRES_POOL_TIMEOUT: int = Field(default=30,ge=1,)
 
     POSTGRES_CONNECT_TIMEOUT: int = Field(default=5,ge=1,)
-
+    
+    # DEVELOPMENT AUTHENTICATION
+    API_KEY_USER_A: SecretStr | None = None
+    API_KEY_USER_B: SecretStr | None = None
+    
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """Return cached application configuration."""

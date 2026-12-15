@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Literal
 from app.schemas.query_plan import QueryPlanningDecision
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-
+from uuid import UUID
 
 class AnalyticsRequest(BaseModel):
     """Incoming business analytics request."""
@@ -94,7 +94,6 @@ class ChatRequest(BaseModel):
         extra="forbid",
         str_strip_whitespace=True,
     )
-
     question: str = Field(
         min_length=1,
         max_length=2000,
@@ -102,6 +101,7 @@ class ChatRequest(BaseModel):
             "What was our revenue in 2011?"
         ],
     )
+    conversation_id: UUID | None = None
 
 
 
@@ -217,6 +217,8 @@ class ChatResponse(BaseModel):
     analytics: AdvancedAnalyticsResponse | None = None
     cache_hit: bool = False
     cache_age_seconds: float | None = Field(default=None,ge=0,)
+    conversation_id: UUID | None = None
+    resolved_question: str | None = None
 
 
 class SupervisorDecision(BaseModel):
