@@ -45,6 +45,11 @@ class Conversation(Base):
         primary_key=True,
         default=uuid4,
     )
+    owner_id: Mapped[str] = mapped_column(
+        String(100),
+        nullable=False,
+        index=True,
+    )
 
     title: Mapped[str] = mapped_column(
         String(200),
