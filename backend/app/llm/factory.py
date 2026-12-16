@@ -2,9 +2,10 @@
 """LLM factory using Databricks Unity Gateway."""
 
 import logging
+import os
 from functools import lru_cache
 
-from databricks.sdk import WorkspaceClient
+from app.integrations.databricks.connection import (get_workspace_client)
 from langchain_openai import ChatOpenAI
 from langchain_core.language_models import BaseChatModel
 
@@ -45,11 +46,11 @@ def get_llm() -> BaseChatModel:
     # Configure authentication
     if settings.LLM_DATABRICKS_AUTH == "cli":
 
-        workspace = WorkspaceClient(
-            host=host,
-            profile=settings.LLM_DATABRICKS_PROFILE,
-            auth_type="databricks-cli",
-        )
+        hostname = os.getenv("DATABRICKS_SERVER_HOSTNAME", "").strip()
+        if not hostname:
+            raise ValueError("Databricks server hostname is not configured.")
+
+        workspace = get_workspace_client(hostname)
 
         def get_token() -> str:
             headers = workspace.config.authenticate()
