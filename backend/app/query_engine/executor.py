@@ -56,6 +56,14 @@ def normalize_value(value) -> AnalyticsCell:
 # ==========================================
 # 2. HISTORICAL COVERAGE VALIDATION
 # ==========================================
+def get_source_coverage_dates() -> tuple[date, date]:
+    """Return the inclusive historical source coverage."""
+    catalog = load_catalog()
+    coverage = catalog.business.source_coverage
+    return (
+        date.fromisoformat(coverage.start_date),
+        date.fromisoformat(coverage.end_date),
+    )
 
 def get_coverage_warning(
     plan: QueryPlan,

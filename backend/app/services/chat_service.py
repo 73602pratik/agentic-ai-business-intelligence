@@ -2,37 +2,40 @@
 """Advanced multi-agent chat service."""
 
 import logging
-
-from app.schemas.analytics import (
-    ChatRequest,
-    ChatResponse,
-)
 from collections import OrderedDict
 from threading import Lock
 from time import monotonic
 
 from app.core.config import get_settings
-
-from app.orchestration.state import AgentState
-
-from app.orchestration.workflow import graph
-
-from app.llm.intent import IntentValidationError
-
-from app.query_engine.builder import QueryBuildError
-
-from app.query_engine.validator import SQLValidationError
-
-from app.semantic.registry import SemanticValidationError
-
 from app.database.session import get_session_factory
+from app.llm.intent import IntentValidationError
+from app.memory.context_resolver import (
+    get_previous_forecast_request,
+    resolve_question,
+)
+from app.orchestration.state import AgentState
+from app.orchestration.workflow import graph
+from app.query_engine.builder import QueryBuildError
+from app.query_engine.validator import SQLValidationError
 from app.repositories.conversation_repository import (
     get_conversation,
-    save_exchange,
     get_conversation_messages,
     get_latest_query_plan,
+    save_exchange,
 )
-from app.memory.context_resolver import resolve_question
+from app.schemas.analytics import (
+    ChatRequest,
+    ChatResponse,
+)
+from app.semantic.registry import SemanticValidationError
+from app.services.insights_service import (
+    generate_anomaly_insights,
+    generate_growth_insights,
+    generate_insights,
+    generate_trend_insights,
+)
+from app.services.recommendation_service import generate_recommendations
+
 logger = logging.getLogger(__name__)
 
 _query_cache: OrderedDict[str, tuple[float, ChatResponse]] = OrderedDict()
@@ -64,6 +67,9 @@ def get_cached_response(question: str) -> ChatResponse | None:
 
 
 def store_cached_response(question: str, response: ChatResponse) -> None:
+    if response.selected_agent == "forecast":
+        return
+
     settings = get_settings()
     if not settings.QUERY_CACHE_ENABLED:
         return
@@ -94,6 +100,7 @@ class ChatService:
 
         history: list[dict[str, str]] = []
         previous_plan = None
+        previous_forecast = None
         expected_updated_at = None
 
         if request.conversation_id is not None:
@@ -125,6 +132,28 @@ class ChatService:
                     conversation_id=request.conversation_id,
                     owner_id=owner_id,
                 )
+                latest_assistant_message = max(
+                    (
+                        message
+                        for message in previous_messages
+                        if message.role == "assistant"
+                    ),
+                    key=lambda message: message.created_at,
+                    default=None,
+                )
+                if latest_assistant_message is not None:
+                    payload = latest_assistant_message.response_payload
+                    if (
+                        isinstance(payload, dict)
+                        and payload.get("selected_agent") == "forecast"
+                    ):
+                        # Avoid inheriting an older historical query.
+                        previous_plan = None
+                        previous_forecast = get_previous_forecast_request(payload)
+                        logger.info(
+                            "Previous forecast context available: %s",
+                            previous_forecast is not None,
+                        )
 
             logger.info(
                 "Conversation context loaded | conversation_id=%s | "
@@ -152,6 +181,7 @@ class ChatService:
             question=request.question,
             history=history,
             previous_plan=previous_plan,
+            previous_forecast=previous_forecast,
         )
         initial_state: AgentState = {
             "question": resolved_question,
@@ -183,6 +213,8 @@ class ChatService:
         decision = result.get("planning_decision")
 
         analytics = result.get("advanced_analytics")
+        forecast_decision = result.get("forecast_decision")
+        forecast_result = result.get("forecast_result")
 
         status = result.get("status")
 
@@ -194,7 +226,6 @@ class ChatService:
 
         # Validate final workflow result
         if decision is None:
-
             raise IntentValidationError(
                 "Query planning decision is missing."
             )
@@ -245,6 +276,37 @@ class ChatService:
                     "Inconsistent planning result."
                 )
 
+        if selected_agent == "forecast":
+            if forecast_decision is None:
+                raise IntentValidationError("Forecast planning decision is missing.")
+            if status == "success":
+                if (
+                    forecast_decision.status != "forecast"
+                    or forecast_result is None
+                    or forecast_result.metric_id != analytics.metric_id
+                ):
+                    raise IntentValidationError("Inconsistent forecast result.")
+            elif forecast_result is not None:
+                raise IntentValidationError("Unexpected forecast result.")
+        elif forecast_result is not None:
+            raise IntentValidationError(
+                "Forecast data returned by a non-forecast agent."
+            )
+
+        insights = []
+        if analytics is not None and selected_agent != "forecast":
+            insights = generate_insights(analytics)
+            if decision.plan is not None:
+                insights.extend(generate_growth_insights(analytics, decision.plan))
+                insights.extend(generate_trend_insights(analytics, decision.plan))
+                insights.extend(generate_anomaly_insights(analytics, decision.plan))
+
+        recommendations = generate_recommendations(
+            analytics=analytics,
+            insights=insights,
+            forecast=forecast_result,
+        )
+
         logger.info(
             "Workflow completed | agent=%s | status=%s",
             selected_agent,
@@ -260,7 +322,11 @@ class ChatService:
             routing_reason=routing_reason,
             planning_decision=decision,
             analytics=analytics,
+            forecast_decision=forecast_decision,
+            forecast=forecast_result,
             conversation_id=request.conversation_id,
+            insights=insights,
+            recommendations=recommendations,
         )
 
         if request.conversation_id is not None:
@@ -271,10 +337,19 @@ class ChatService:
                         conversation_id=request.conversation_id,
                         question=request.question,
                         answer=response.answer,
-                        query_plan=response.planning_decision.plan,
-                        analytics_result=response.analytics,
+                        query_plan=(
+                            response.planning_decision.plan
+                            if response.selected_agent != "forecast"
+                            else None
+                        ),
+                        analytics_result=(
+                            response.analytics
+                            if response.selected_agent != "forecast"
+                            else None
+                        ),
                         owner_id=owner_id,
                         expected_updated_at=expected_updated_at,
+                        response_payload=response.model_dump(mode="json"),
                     )
             except LookupError as exc:
                 raise ConversationNotFoundError("Conversation not found.") from exc

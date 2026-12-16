@@ -109,6 +109,7 @@ def save_exchange(
     *,
     owner_id: str,
     expected_updated_at: datetime,
+    response_payload: dict | None = None,
 ) -> tuple[Message, Message]:
     conversation = get_conversation(
         session=session,
@@ -145,6 +146,7 @@ def save_exchange(
             else None
         ),
         created_at=assistant_time,
+        response_payload=response_payload,
     )
     session.add_all([user_message, assistant_message])
     conversation.updated_at = assistant_time
@@ -225,4 +227,3 @@ def get_latest_query_plan(
     return QueryPlan.model_validate_json(
         __import__("json").dumps(stored_plan)
     )
-

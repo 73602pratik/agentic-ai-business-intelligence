@@ -5,13 +5,23 @@ import logging
 
 from decimal import Decimal
 from typing import Literal
+from unittest import result
 
 from langgraph.graph import (
     StateGraph,
     START,
     END,
 )
+from app.schemas.forecast import (
+    ForecastPlanningDecision,
+    ForecastResult,
+)
 
+from app.services.forecast_service import (
+    prepare_forecast_data,
+    generate_forecast,
+    ForecastPreparationError,
+)
 from app.orchestration.state import (
     AgentState,
     AgentType,
@@ -154,6 +164,85 @@ def execute_advanced_query(
         "error": None,
     }
 
+def execute_forecast(
+    state: AgentState,
+) -> AgentState:
+    """Generate predictions from validated historical data."""
+
+    logger.info(
+        "Forecast execution node activated"
+    )
+
+    forecast_decision = state.get(
+        "forecast_decision"
+    )
+
+    decision = state.get(
+        "planning_decision"
+    )
+
+    analytics = state.get(
+        "advanced_analytics"
+    )
+
+    if (
+        forecast_decision is None
+        or forecast_decision.status != "forecast"
+        or forecast_decision.request is None
+        or decision is None
+        or decision.plan is None
+        or analytics is None
+    ):
+        raise IntentValidationError(
+            "Forecast execution inputs are missing."
+        )
+
+    try:
+
+        prepared = prepare_forecast_data(
+            request=forecast_decision.request,
+            plan=decision.plan,
+            analytics=analytics,
+        )
+
+    except ForecastPreparationError as exc:
+
+        message = str(exc)
+
+        rejected_decision = QueryPlanningDecision(
+            status="unsupported",
+            plan=None,
+            message=message,
+        )
+
+        return {
+            "planning_decision": rejected_decision,
+            "forecast_decision": ForecastPlanningDecision(
+                status="unsupported",
+                request=None,
+                message=message,
+            ),
+            "status": "unsupported",
+            "answer": message,
+            "advanced_analytics": None,
+            "forecast_result": None,
+        }
+
+    result = generate_forecast(
+        prepared
+    )
+
+    logger.info(
+        "Forecast completed | model=%s | months=%s",
+        result.selected_model,
+        result.horizon_months,
+    )
+
+    return {
+        "forecast_result": result,
+        "status": "success",
+        "error": None,
+    }
 
 # ==========================================
 # 5. FORMAT BUSINESS VALUES
@@ -187,7 +276,84 @@ def format_metric_value(
 
     return f"{number:,} {unit}"
 
+def format_forecast_answer(
+    result: ForecastResult,
+) -> str:
+    """Format forecast predictions and evaluation details."""
 
+    metric_name = (
+        result.metric_id.replace("_", " ").title()
+    )
+
+    model_name = (
+        result.selected_model
+        .replace("_", " ")
+        .title()
+    )
+
+    lines = [
+        f"{metric_name} forecast",
+        "",
+        f"Selected model: {model_name}",
+        (
+            f"Historical cutoff: "
+            f"{result.history_end_exclusive} (exclusive)"
+        ),
+        (
+            f"Historical observations: "
+            f"{result.history_months} complete months"
+        ),
+        "",
+        "Predicted monthly values:",
+    ]
+
+    for point in result.forecast:
+
+        value = format_metric_value(
+            point.predicted_value,
+            result.unit,
+        )
+
+        lines.append(
+            f"{point.period:%Y-%m}: {value}"
+        )
+
+    validation_mae = format_metric_value(
+        result.validation_scores[0].mae,
+        result.unit,
+    )
+
+    test_mae = format_metric_value(
+        result.test_score.mae,
+        result.unit,
+    )
+
+    test_rmse = format_metric_value(
+        result.test_score.rmse,
+        result.unit,
+    )
+
+    lines.extend([
+        "",
+        "Model evaluation:",
+        f"Validation MAE: {validation_mae}",
+        f"Independent test MAE: {test_mae}",
+        f"Independent test RMSE: {test_rmse}",
+        "",
+        "Limitations:",
+    ])
+
+    lines.extend(
+        f"- {warning}"
+        for warning in result.warnings
+    )
+
+    lines.append(
+        "- Treat these predictions as experimental. "
+        "Model reliability has not been established."
+    )
+
+    return "\n".join(lines)
 # ==========================================
 # 6. FORMAT ANALYTICAL RESPONSE
 # ==========================================
@@ -348,20 +514,43 @@ def generate_response(
 
     # Handle successful analytical execution
     result = state.get("advanced_analytics")
-
     if result is None:
-
         raise IntentValidationError(
-            "Advanced analytical result is missing."
-        )
-
-    answer = format_advanced_answer(result)
-
+            "Advanced analytical result is missing.")
+    if state.get("selected_agent") == "forecast":
+        if result.status == "no_data":
+            answer = (
+            "Forecasting is unavailable because no "
+            "historical data was returned.")
+        else:
+            forecast_result = state.get("forecast_result")
+            if forecast_result is None:
+                raise IntentValidationError("Forecast result is missing.")
+            answer = format_forecast_answer(forecast_result)
+    else:
+        answer = format_advanced_answer(result)
     return {
         "planning_decision": decision,
         "answer": answer,
-        "status": result.status,
-    }
+        "status": result.status,}
+
+def route_after_execution(
+    state: AgentState,
+) -> Literal["forecast", "finish"]:
+    """Route successful forecast history to the model."""
+
+    analytics = state.get(
+        "advanced_analytics"
+    )
+
+    if (
+        state.get("selected_agent") == "forecast"
+        and analytics is not None
+        and analytics.status == "success"
+    ):
+        return "forecast"
+
+    return "finish"
 
 
 # ==========================================
@@ -369,7 +558,6 @@ def generate_response(
 # ==========================================
 
 workflow = StateGraph(AgentState)
-
 
 # ==========================================
 # 9. REGISTER NODES
@@ -414,7 +602,9 @@ workflow.add_node(
     "generate_response",
     generate_response,
 )
-
+workflow.add_node(
+    "execute_forecast",
+    execute_forecast,)
 
 # ==========================================
 # 10. ENTRY POINT
@@ -451,6 +641,7 @@ for agent in [
     "sales",
     "customer",
     "product",
+    "forecast",
 ]:
 
     workflow.add_conditional_edges(
@@ -472,13 +663,17 @@ workflow.add_edge(
     "execute_advanced_query",
 )
 
-workflow.add_edge(
+workflow.add_conditional_edges(
     "execute_advanced_query",
-    "generate_response",
+    route_after_execution,
+    {
+        "forecast": "execute_forecast",
+        "finish": "generate_response",
+    },
 )
 
 workflow.add_edge(
-    "forecast",
+    "execute_forecast",
     "generate_response",
 )
 

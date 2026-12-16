@@ -1,18 +1,21 @@
-
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
-
 from pydantic import (
+    field_validator,
+    ValidationError,
     BaseModel,
     ConfigDict,
-    Field,
-)
+    Field,)
+import json
+import logging
+from app.schemas.analytics import ChatResponse
 
+logger = logging.getLogger(__name__)
 
 # ======================================
 # CREATE CONVERSATION REQUEST
-# ======================================
+# = =====================================
 
 class ConversationCreate(BaseModel):
 
@@ -70,6 +73,47 @@ class MessageResponse(BaseModel):
     analytics_result: dict[str, Any] | None = None
 
     created_at: datetime
+    response_payload: ChatResponse | None = None
+
+    @field_validator(
+        "response_payload",
+        mode="before",
+    )
+    @classmethod
+    def deserialize_response_payload(
+        cls,
+        value: object,
+    ) -> ChatResponse | None:
+        """Deserialize a stored analytical assistant response."""
+
+        if value is None:
+            return None
+
+        if isinstance(value, ChatResponse):
+            return value
+
+        if not isinstance(value, dict):
+
+            logger.warning(
+                "Invalid stored response payload type."
+            )
+
+            return None
+
+        try:
+
+            return ChatResponse.model_validate_json(
+                json.dumps(value)
+            )
+
+        except (ValidationError, TypeError, ValueError):
+
+            logger.warning(
+                "Stored assistant response could not "
+                "be deserialized."
+            )
+
+            return None
 
 
 # ======================================
