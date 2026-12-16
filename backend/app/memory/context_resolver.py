@@ -12,7 +12,7 @@ from pydantic import (
 from app.llm.gateway import invoke_llm
 from app.llm.intent import IntentValidationError
 from app.schemas.query_plan import QueryPlan
-
+from app.schemas.forecast import ForecastRequest
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,34 @@ RULES:
 11. Use the most relevant recent context.
     Do not blindly inherit an older query plan.
 
-12. Return only valid JSON in this format:
+
+12. When previous_forecast_request is available
+    and the latest question is a forecast follow-up:
+
+    - Preserve the previous forecast metric unless
+      the user explicitly changes it.
+
+    - Preserve the forecast horizon unless the
+      user requests a different horizon.
+
+    - Preserve the historical cutoff unless the
+      user explicitly changes it.
+
+    - The historical cutoff is exclusive and is
+      the first forecast month's starting date.
+
+    - Do not interpret historical forecasts
+      relative to today's date.
+
+    - Preserve explicitly requested filters,
+      dimensions or unsupported forecast horizons
+      so the downstream agent can validate them.
+
+13. If the latest question is an independent
+    historical analytics question, do not convert
+    it into a forecasting question.
+
+14. Return only valid JSON in this format:
 
 {
     "resolved_question": "Standalone question"
@@ -100,6 +127,22 @@ Output:
     "resolved_question":
     "What was the total net revenue in the United Kingdom in 2011?"
 }
+
+FORECAST EXAMPLE:
+
+Previous forecast:
+Metric: net_revenue
+Horizon: 3 months
+Historical cutoff: 2011-12-01
+
+Latest question:
+What about gross sales?
+
+Output:
+{
+    "resolved_question":
+    "Forecast monthly gross sales for three months starting on December 1, 2011."
+}
 """
 
 
@@ -111,11 +154,16 @@ def resolve_question(
     question: str,
     history: list[dict[str, str]],
     previous_plan: QueryPlan | None = None,
+    previous_forecast: ForecastRequest | None = None,
 ) -> str:
 
     # No previous context: no additional LLM call
 
-    if not history and previous_plan is None:
+    if (
+        not history
+        and previous_plan is None
+        and previous_forecast is None
+    ):
 
         logger.info(
             "Context resolution skipped | no history"
@@ -137,6 +185,11 @@ def resolve_question(
         "previous_query_plan": (
             previous_plan.model_dump(mode="json")
             if previous_plan is not None
+            else None
+        ),
+        "previous_forecast_request": (
+            previous_forecast.model_dump(mode="json")
+            if previous_forecast is not None
             else None
         ),
     }
@@ -189,3 +242,51 @@ def resolve_question(
     )
 
     return resolution.resolved_question
+
+def get_previous_forecast_request(
+    payload: object,
+) -> ForecastRequest | None:
+    """Extract a validated request from a stored forecast."""
+
+    if not isinstance(payload, dict):
+        return None
+
+    if (
+        payload.get("selected_agent") != "forecast"
+        or payload.get("status") != "success"
+    ):
+        return None
+
+    forecast = payload.get("forecast")
+
+    if not isinstance(forecast, dict):
+        return None
+
+    historical_cutoff = forecast.get(
+        "history_end_exclusive"
+    )
+
+    if historical_cutoff is None:
+        return None
+
+    try:
+
+        return ForecastRequest.model_validate_json(
+            json.dumps({
+                "metric": forecast.get("metric_id"),
+                "horizon_months": forecast.get(
+                    "horizon_months"
+                ),
+                "history_end_exclusive": (
+                    historical_cutoff
+                ),
+            })
+        )
+
+    except (ValidationError, TypeError, ValueError):
+
+        logger.warning(
+            "Stored forecasting context is invalid."
+        )
+
+        return None

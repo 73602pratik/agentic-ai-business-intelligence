@@ -9,6 +9,7 @@ from typing import Literal
 from app.schemas.query_plan import QueryPlanningDecision
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from uuid import UUID
+from app.schemas.forecast import ForecastPlanningDecision, ForecastRequest, ForecastResult
 
 class AnalyticsRequest(BaseModel):
     """Incoming business analytics request."""
@@ -185,40 +186,64 @@ class AnalyticsIntent(BaseModel):
             )
         )
 
+class BusinessInsight(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    insight_type: Literal["summary","highest","lowest","coverage","truncation","growth","trend","seasonality","anomaly"]
+    title: str
+    description: str
+class BusinessRecommendation(BaseModel):
+    """Evidence-based recommendation for business users."""
 
+    model_config = ConfigDict(
+        extra="forbid",
+        str_strip_whitespace=True,
+    )
+
+    category: Literal[
+        "data_quality",
+        "diagnostic",
+        "planning",
+        "forecast_validation",
+    ]
+
+    priority: Literal[
+        "high",
+        "medium",
+        "low",
+    ]
+
+    title: str = Field(
+        min_length=1,
+        max_length=150,
+    )
+
+    action: str = Field(
+        min_length=1,
+        max_length=1000,
+    )
+
+    evidence: str = Field(
+        min_length=1,
+        max_length=1000,
+    )
 class ChatResponse(BaseModel):
     """Response from the advanced multi-agent BI assistant."""
-
     model_config = ConfigDict(extra="forbid")
-
-    status: Literal[
-        "success",
-        "no_data",
-        "clarification",
-        "unsupported",
-    ]
-
+    status: Literal["success","no_data","clarification","unsupported",]
     question: str
-
     answer: str
-
-    selected_agent: Literal[
-        "sales",
-        "customer",
-        "product",
-        "forecast",
-        "unsupported",
-    ]
-
+    selected_agent: Literal["sales","customer","product","forecast","unsupported",]
     routing_reason: str
-
     planning_decision: QueryPlanningDecision
-
     analytics: AdvancedAnalyticsResponse | None = None
     cache_hit: bool = False
     cache_age_seconds: float | None = Field(default=None,ge=0,)
     conversation_id: UUID | None = None
     resolved_question: str | None = None
+    insights: list[BusinessInsight] = Field(default_factory=list)
+    forecast_decision: ForecastPlanningDecision | None = None
+    forecast: ForecastResult | None = None
+    recommendations: list[BusinessRecommendation] = Field(default_factory=list)
 
 
 class SupervisorDecision(BaseModel):
