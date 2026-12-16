@@ -66,15 +66,15 @@ def get_connection() -> Connection:
 
         workspace = get_workspace_client(hostname)
 
-    def credential_provider():
-        return workspace.config.authenticate
+        def credential_provider():
+            return workspace.config.authenticate
 
-    return sql.connect(
-        server_hostname=hostname,
-        http_path=http_path,
-        credentials_provider=credential_provider,
-        session_configuration=session_configuration,
-    )
+        return sql.connect(
+            server_hostname=hostname,
+            http_path=http_path,
+            credentials_provider=credential_provider,
+            session_configuration=session_configuration,
+        )
     # OAuth authentication
     if auth_type == "oauth":
         return sql.connect(
