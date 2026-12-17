@@ -1,0 +1,302 @@
+"""Integration tests for the running FastAPI backend."""
+
+import os
+
+from decimal import Decimal
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from sqlalchemy import text
+
+from app.database.connection import get_engine
+
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("BI_RUN_INTEGRATION") != "1",
+    reason="Integration tests must be explicitly enabled.",
+)
+
+
+@pytest.fixture
+def client():
+    """Create an authenticated HTTP client."""
+
+    api_key = os.getenv("BI_TEST_API_KEY")
+
+    if not api_key:
+        pytest.fail("BI_TEST_API_KEY is required.")
+
+    with httpx.Client(
+        base_url="http://127.0.0.1:8000",
+        headers={
+            "X-API-Key": api_key,
+        },
+        timeout=120.0,
+    ) as http_client:
+
+        yield http_client
+
+
+def create_test_conversation(client):
+    """Create a dedicated conversation for testing."""
+
+    response = client.post(
+        "/api/v1/conversations",
+        json={
+            "title": f"Integration test {uuid4()}"
+        },
+    )
+
+    assert response.status_code in (200, 201)
+
+    payload = response.json()
+
+    assert "id" in payload
+
+    return str(payload["id"])
+
+
+def get_messages(client, conversation_id):
+    """Retrieve messages from a test conversation."""
+
+    response = client.get(
+        f"/api/v1/conversations/{conversation_id}/messages"
+    )
+
+    assert response.status_code == 200
+
+    payload = response.json()
+
+    if isinstance(payload, list):
+        return payload
+
+    assert isinstance(payload, dict)
+    assert "messages" in payload
+
+    return payload["messages"]
+
+
+def test_api_contract(client):
+    """Verify required API endpoints are registered."""
+
+    response = client.get("/openapi.json")
+
+    assert response.status_code == 200
+
+    specification = response.json()
+
+    paths = specification["paths"]
+
+    assert "post" in paths["/api/v1/chat"]
+
+    assert "post" in paths["/api/v1/conversations"]
+
+    assert "get" in paths[
+        "/api/v1/conversations/{conversation_id}/messages"
+    ]
+
+
+def test_postgresql_connection():
+    """Verify an actual PostgreSQL connection."""
+
+    engine = get_engine()
+
+    with engine.connect() as connection:
+
+        result = connection.execute(
+            text("SELECT 1")
+        ).scalar_one()
+
+        assert result == 1
+
+
+def test_invalid_chat_request(client):
+    """Verify invalid chat requests are rejected."""
+
+    response = client.post(
+        "/api/v1/chat",
+        json={
+            "question": ""
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_conversation(client):
+    """Verify conversation creation and initial history."""
+
+    conversation_id = create_test_conversation(
+        client
+    )
+
+    messages = get_messages(
+        client,
+        conversation_id,
+    )
+
+    assert messages == []
+
+
+@pytest.mark.skipif(
+    os.getenv("BI_RUN_LIVE_CHAT") != "1",
+    reason="Live LLM and Databricks test is optional.",
+)
+def test_chat_history_persistence(client):
+    """Verify a real analytical exchange is persisted."""
+
+    conversation_id = create_test_conversation(
+        client
+    )
+
+    question = "What was our total net revenue in 2011?"
+
+    response = client.post(
+        "/api/v1/chat",
+        json={
+            "question": question,
+            "conversation_id": conversation_id,
+        },
+    )
+
+    assert response.status_code == 200
+
+    payload = response.json()
+
+    assert payload["status"] == "success"
+
+    assert payload["selected_agent"] == "sales"
+
+    assert payload["conversation_id"] == conversation_id
+
+    assert payload["analytics"]["metric_id"] == (
+        "net_revenue"
+    )
+
+    revenue = Decimal(
+        str(
+            payload["analytics"]["rows"][0]["net_revenue"]
+        )
+    )
+
+    assert revenue == Decimal("9020933.034000")
+
+    # Retrieve persisted discussion.
+    messages = get_messages(
+        client,
+        conversation_id,
+    )
+
+    assert len(messages) == 2
+
+    user_message = next(
+        message
+        for message in messages
+        if message["role"] == "user"
+    )
+
+    assistant_message = next(
+        message
+        for message in messages
+        if message["role"] == "assistant"
+    )
+
+    assert user_message["content"] == question
+
+    stored_payload = assistant_message["response_payload"]
+
+    assert stored_payload is not None
+
+    assert stored_payload["status"] == "success"
+
+    assert stored_payload["analytics"]["metric_id"] == (
+        "net_revenue"
+    )
+
+    assert assistant_message["content"] == payload["answer"]
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"X-API-Key": "invalid-test-key"},
+    ],
+    ids=[
+        "missing_key",
+        "invalid_key",
+    ],
+)
+def test_missing_or_invalid_api_key(client, headers):
+    """Unauthorized requests must not access conversations."""
+
+    conversation_id = create_test_conversation(client)
+
+    with httpx.Client(
+        base_url="http://127.0.0.1:8000",
+        headers=headers,
+        timeout=15.0,
+    ) as unauthorized_client:
+
+        response = unauthorized_client.get(
+            f"/api/v1/conversations/"
+            f"{conversation_id}/messages"
+        )
+
+    assert response.status_code in (401, 403)
+
+def test_cross_user_conversation_isolation(client):
+    """Different owners must not access each other's data."""
+
+    second_key = os.getenv("BI_TEST_SECOND_API_KEY")
+
+    if not second_key:
+        pytest.skip("Second independent API key required.")
+
+    assert second_key != os.getenv("BI_TEST_API_KEY")
+
+    conversation_a = create_test_conversation(client)
+
+    with httpx.Client(
+        base_url="http://127.0.0.1:8000",
+        headers={"X-API-Key": second_key},
+        timeout=120.0,
+    ) as client_b:
+
+        # Verify second key is independently authorized.
+        conversation_b = create_test_conversation(
+            client_b
+        )
+
+        assert get_messages(
+            client_b,
+            conversation_b,
+        ) == []
+
+        # User B attempts to read User A's conversation.
+        response = client_b.get(
+            f"/api/v1/conversations/"
+            f"{conversation_a}/messages"
+        )
+
+        assert response.status_code in (403, 404)
+
+        # User A attempts to read User B's conversation.
+        response = client.get(
+            f"/api/v1/conversations/"
+            f"{conversation_b}/messages"
+        )
+
+        assert response.status_code in (403, 404)
+
+        # User B attempts to write to User A's conversation.
+        response = client_b.post(
+            "/api/v1/chat",
+            json={
+                "question": "What was net revenue in 2011?",
+                "conversation_id": conversation_a,
+            },
+        )
+
+        assert response.status_code in (403, 404)

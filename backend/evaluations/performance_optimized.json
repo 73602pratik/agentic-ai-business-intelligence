@@ -1,0 +1,78 @@
+{
+  "timestamp_utc": "2026-12-17T18:59:18.865236+00:00",
+  "rounds": 1,
+  "total_requests": 4,
+  "successful_requests": 4,
+  "failed_requests": 0,
+  "success_rate_percentage": 100.0,
+  "api_latency": {
+    "count": 4,
+    "min_ms": 4204.92,
+    "average_ms": 5461.11,
+    "p50_ms": 5080.44,
+    "p95_ms": 7478.65,
+    "max_ms": 7478.65
+  },
+  "databricks_latency": {
+    "count": 4,
+    "min_ms": 1690.22,
+    "average_ms": 1897.34,
+    "p50_ms": 1916.63,
+    "p95_ms": 2065.89,
+    "max_ms": 2065.89
+  },
+  "requests": [
+    {
+      "case_id": "smoke_01",
+      "question": "What was our total net revenue in 2011?",
+      "round": 1,
+      "success": true,
+      "http_status": 200,
+      "application_status": "success",
+      "selected_agent": "sales",
+      "cache_hit": false,
+      "api_latency_ms": 7478.65,
+      "databricks_latency_ms": 1788.9251000015065,
+      "error": null
+    },
+    {
+      "case_id": "smoke_02",
+      "question": "Which five products generated the highest net revenue in the United Kingdom in 2011?",
+      "round": 1,
+      "success": true,
+      "http_status": 200,
+      "application_status": "success",
+      "selected_agent": "product",
+      "cache_hit": false,
+      "api_latency_ms": 5413.54,
+      "databricks_latency_ms": 2044.3349999841303,
+      "error": null
+    },
+    {
+      "case_id": "smoke_03",
+      "question": "Show monthly net revenue for 2011.",
+      "round": 1,
+      "success": true,
+      "http_status": 200,
+      "application_status": "success",
+      "selected_agent": "sales",
+      "cache_hit": false,
+      "api_latency_ms": 4747.35,
+      "databricks_latency_ms": 1690.2163999911863,
+      "error": null
+    },
+    {
+      "case_id": "smoke_04",
+      "question": "Forecast net revenue for three months after the historical dataset cutoff.",
+      "round": 1,
+      "success": true,
+      "http_status": 200,
+      "application_status": "success",
+      "selected_agent": "forecast",
+      "cache_hit": false,
+      "api_latency_ms": 4204.92,
+      "databricks_latency_ms": 2065.888100012671,
+      "error": null
+    }
+  ]
+}

@@ -1,0 +1,190 @@
+[
+  {
+    "id": "smoke_01",
+    "question": "What was our total net revenue in 2011?",
+    "expected": {
+      "status": "success",
+      "selected_agent": "sales",
+      "analytics.metric_id": "net_revenue",
+      "analytics.rows.0.net_revenue": {
+        "decimal": "9020933.034"
+      }
+    }
+  },
+  {
+    "id": "smoke_02",
+    "question": "Which five products generated the highest net revenue in the United Kingdom in 2011?",
+    "expected": {
+      "status": "success",
+      "selected_agent": "product",
+      "analytics.metric_id": "net_revenue",
+      "analytics.row_count": 5
+    }
+  },
+  {
+    "id": "smoke_03",
+    "question": "Show monthly net revenue for 2011.",
+    "expected": {
+      "status": "success",
+      "selected_agent": "sales",
+      "analytics.dimensions": ["month"],
+      "analytics.row_count": 12
+    }
+  },
+  {
+    "id": "smoke_04",
+    "question": "Forecast net revenue for three months after the historical dataset cutoff.",
+    "expected": {
+      "status": "success",
+      "selected_agent": "forecast",
+      "forecast.horizon_months": 3,
+      "forecast.metric_id": "net_revenue",
+      "forecast.history_end_exclusive": "2011-12-01"
+    }
+  },
+  {
+    "id": "smoke_05",
+    "question": "What was our net profit in 2011?",
+    "expected": {
+      "status": {
+        "one_of": ["unsupported", "clarification"]
+      }
+    }
+  },
+  {
+    "id": "full_06",
+    "question": "What were our total gross sales in 2011?",
+    "expected": {"status": "success", "analytics.metric_id": "gross_sales"}
+  },
+  {
+    "id": "full_07",
+    "question": "What was our total net revenue in 2010?",
+    "expected": {
+      "status": "success",
+      "analytics.rows.0.net_revenue": {"decimal": "9247284.544"}
+    }
+  },
+  {
+    "id": "full_08",
+    "question": "Show the top five countries by net revenue in 2011.",
+    "expected": {"status": "success", "analytics.row_count": 5}
+  },
+  {
+    "id": "full_09",
+    "question": "Show net revenue grouped by country in 2011.",
+    "expected": {"status": "success", "analytics.dimensions": ["country"]}
+  },
+  {
+    "id": "full_10",
+    "question": "What was our net revenue in the United Kingdom in 2011?",
+    "expected": {"status": "success", "analytics.metric_id": "net_revenue"}
+  },
+  {
+    "id": "full_11",
+    "question": "What was our net revenue in France in 2011?",
+    "expected": {"status": "success", "analytics.metric_id": "net_revenue"}
+  },
+  {
+    "id": "full_12",
+    "question": "Show monthly net revenue from January to March 2011.",
+    "expected": {"status": "success", "analytics.row_count": 3}
+  },
+  {
+    "id": "full_13",
+    "question": "Show annual net revenue for 2010 and 2011.",
+    "expected": {"status": "success", "analytics.row_count": 2}
+  },
+  {
+    "id": "full_14",
+    "question": "Show monthly net revenue from December 2009 to November 2011.",
+    "expected": {"status": "success", "analytics.row_count": 24}
+  },
+  {
+    "id": "full_15",
+    "question": "What was our net revenue from January to June 2011?",
+    "expected": {
+      "status": "success",
+      "analytics.start_date": "2011-01-01",
+      "analytics.end_date_exclusive": "2011-07-01"
+    }
+  },
+  {
+    "id": "full_16",
+    "question": "Show the five highest revenue products in 2011.",
+    "expected": {"status": "success", "selected_agent": "product", "analytics.row_count": 5}
+  },
+  {
+    "id": "full_17",
+    "question": "Show the top ten products by net revenue in 2010.",
+    "expected": {"status": "success", "selected_agent": "product", "analytics.row_count": 10}
+  },
+  {
+    "id": "full_18",
+    "question": "Show the five best-selling products by net revenue in France in 2011.",
+    "expected": {"status": "success", "selected_agent": "product", "analytics.row_count": 5}
+  },
+  {
+    "id": "full_19",
+    "question": "Show the five products with the lowest net revenue in 2011.",
+    "expected": {
+      "status": "success",
+      "selected_agent": "product",
+      "planning_decision.plan.order_direction": "asc"
+    }
+  },
+  {
+    "id": "full_20",
+    "question": "Show the top ten customers by net revenue in 2011.",
+    "expected": {"status": "success", "selected_agent": "customer", "analytics.row_count": 10}
+  },
+  {
+    "id": "full_21",
+    "question": "Show the top five customers by net revenue in the United Kingdom in 2011.",
+    "expected": {"status": "success", "selected_agent": "customer", "analytics.row_count": 5}
+  },
+  {
+    "id": "full_22",
+    "question": "Which three customers generated the highest net revenue in 2010?",
+    "expected": {"status": "success", "selected_agent": "customer", "analytics.row_count": 3}
+  },
+  {
+    "id": "full_23",
+    "question": "Forecast gross sales for three months after the historical dataset cutoff.",
+    "expected": {"status": "success", "forecast.metric_id": "gross_sales", "forecast.horizon_months": 3}
+  },
+  {
+    "id": "full_24",
+    "question": "Forecast net revenue for one month after the historical dataset cutoff.",
+    "expected": {"status": "success", "forecast.horizon_months": 1}
+  },
+  {
+    "id": "full_25",
+    "question": "Forecast net revenue for twelve months after the historical dataset cutoff.",
+    "expected": {"status": "unsupported", "selected_agent": "forecast"}
+  },
+  {
+    "id": "full_26",
+    "question": "Forecast net revenue for the United Kingdom for three months after the historical dataset cutoff.",
+    "expected": {"status": {"one_of": ["unsupported", "clarification"]}}
+  },
+  {
+    "id": "full_27",
+    "question": "What was our net revenue in 2025?",
+    "expected": {"status": {"one_of": ["no_data", "unsupported", "clarification"]}}
+  },
+  {
+    "id": "full_28",
+    "question": "What was our profit margin in 2011?",
+    "expected": {"status": {"one_of": ["unsupported", "clarification"]}}
+  },
+  {
+    "id": "full_29",
+    "question": "What about it?",
+    "expected": {"status": {"one_of": ["unsupported", "clarification"]}}
+  },
+  {
+    "id": "full_30",
+    "question": "How many employees were hired in 2011?",
+    "expected": {"status": {"one_of": ["unsupported", "clarification"]}}
+  }
+]

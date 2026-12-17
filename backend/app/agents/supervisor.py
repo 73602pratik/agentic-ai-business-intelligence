@@ -1,7 +1,7 @@
-
-"""Supervisor agent for intelligent domain routing."""
+"""Hybrid supervisor agent for intelligent domain routing."""
 
 import logging
+import re
 
 from pydantic import ValidationError
 
@@ -20,47 +20,125 @@ from app.orchestration.state import AgentState
 logger = logging.getLogger(__name__)
 
 
-def supervisor_agent(state: AgentState) -> AgentState:
-    """Classify the question and select an agent."""
+# ======================================
+# DETERMINISTIC ROUTING PATTERNS
+# ======================================
 
-    # 1. Retrieve the user's question
+RANK_COUNT = (
+    r"(?:[1-9][0-9]{0,2}|one|two|three|four|five|"
+    r"six|seven|eight|nine|ten)"
+)
+
+REVENUE_METRIC = (
+    r"(?:net revenue|gross sales|revenue)"
+)
+
+HISTORICAL_SCOPE = (
+    r"(?: in [a-z]+(?:[ '-][a-z]+){0,7})?"
+    r" in (?:19|20)\d{2}"
+)
+
+PRODUCT_RANKING_PATTERNS = (
+    re.compile(
+        rf"which {RANK_COUNT} products? "
+        rf"(?:generated|had|earned|produced) "
+        rf"the (?:highest|lowest) {REVENUE_METRIC}"
+        rf"{HISTORICAL_SCOPE}"
+    ),
+    re.compile(
+        rf"(?:show|list) (?:me )?(?:the )?"
+        rf"(?:top|bottom) {RANK_COUNT} products? "
+        rf"by {REVENUE_METRIC}"
+        rf"{HISTORICAL_SCOPE}"
+    ),
+)
+
+
+def try_rule_based_routing(
+    question: str,
+) -> SupervisorDecision | None:
+    """Route explicitly recognized historical product queries."""
+
+    normalized = " ".join(
+        question.lower().strip().split()
+    )
+
+    normalized = normalized.rstrip("?.").strip()
+
+    for pattern in PRODUCT_RANKING_PATTERNS:
+
+        if pattern.fullmatch(normalized):
+
+            return SupervisorDecision(
+                selected_agent="product",
+                routing_reason=(
+                    "Explicit historical product revenue "
+                    "ranking identified by deterministic routing."
+                ),
+            )
+
+    # Unrecognized or complex questions use the LLM.
+    return None
+
+
+# ======================================
+# HYBRID SUPERVISOR
+# ======================================
+
+def supervisor_agent(state: AgentState) -> AgentState:
+    """Select an agent using hybrid routing."""
+
     question = state["question"]
 
     logger.info("Supervisor Agent activated")
 
-    # 2. Invoke the configured LLM
-    response = invoke_llm(
-        system_prompt=SUPERVISOR_SYSTEM_PROMPT,
-        user_prompt=question,
-    )
+    # 1. Attempt deterministic routing.
+    decision = try_rule_based_routing(question)
 
-    # 3. Verify that the response is textual
-    if not isinstance(response.content, str):
+    if decision is not None:
 
-        raise IntentValidationError(
-            "Expected a textual supervisor response."
+        logger.info(
+            "Supervisor routing | method=rule_based | agent=%s",
+            decision.selected_agent,
         )
 
-    # 4. Validate the routing decision
-    try:
+    else:
 
-        decision = SupervisorDecision.model_validate_json(
-            response.content
+        # 2. Fall back to intelligent LLM routing.
+        logger.info(
+            "Supervisor routing | method=llm"
         )
 
-    except ValidationError as exc:
+        response = invoke_llm(
+            system_prompt=SUPERVISOR_SYSTEM_PROMPT,
+            user_prompt=question,
+        )
 
-        raise IntentValidationError(
-            "The supervisor generated an invalid "
-            "routing decision."
-        ) from exc
+        if not isinstance(response.content, str):
+
+            raise IntentValidationError(
+                "Expected a textual supervisor response."
+            )
+
+        try:
+
+            decision = SupervisorDecision.model_validate_json(
+                response.content
+            )
+
+        except ValidationError as exc:
+
+            raise IntentValidationError(
+                "The supervisor generated an invalid "
+                "routing decision."
+            ) from exc
 
     logger.info(
         "Supervisor selected agent: %s",
         decision.selected_agent,
     )
 
-    # 5. Handle unsupported questions
+    # 3. Handle unsupported questions.
     if decision.selected_agent == "unsupported":
 
         intent = AnalyticsIntent(
@@ -83,7 +161,7 @@ def supervisor_agent(state: AgentState) -> AgentState:
             "analytics": None,
         }
 
-    # 6. Return validated routing information
+    # 4. Return validated routing information.
     return {
         "selected_agent": decision.selected_agent,
         "routing_reason": decision.routing_reason,
