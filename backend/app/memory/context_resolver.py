@@ -114,7 +114,7 @@ RULES:
     "resolved_question": "Standalone question"
 }
 
-EXAMPLE:
+HISTORICAL ANALYTICS EXAMPLE:
 
 Previous question:
 What was our total net revenue in 2011?
@@ -146,6 +146,7 @@ Output:
 """
 
 
+
 # ======================================
 # RESOLVE CONVERSATIONAL CONTEXT
 # ======================================
@@ -159,16 +160,9 @@ def resolve_question(
 
     # No previous context: no additional LLM call
 
-    if (
-        not history
-        and previous_plan is None
-        and previous_forecast is None
-    ):
-
+    if not history and previous_plan is None and previous_forecast is None:
         logger.info(
-            "Context resolution skipped | no history"
-        )
-
+            "Context resolution skipped | no history")
         return question
 
     context_payload = {
