@@ -13,6 +13,11 @@ from sqlalchemy import text
 from app.database.connection import get_engine
 
 
+BASE_URL = os.getenv(
+    "BI_TEST_BASE_URL",
+    "http://127.0.0.1:8000",
+).rstrip("/")
+
 pytestmark = pytest.mark.skipif(
     os.getenv("BI_RUN_INTEGRATION") != "1",
     reason="Integration tests must be explicitly enabled.",
@@ -29,7 +34,7 @@ def client():
         pytest.fail("BI_TEST_API_KEY is required.")
 
     with httpx.Client(
-        base_url="http://127.0.0.1:8000",
+        base_url=BASE_URL,
         headers={
             "X-API-Key": api_key,
         },
@@ -234,7 +239,7 @@ def test_missing_or_invalid_api_key(client, headers):
     conversation_id = create_test_conversation(client)
 
     with httpx.Client(
-        base_url="http://127.0.0.1:8000",
+        base_url=BASE_URL,
         headers=headers,
         timeout=15.0,
     ) as unauthorized_client:
@@ -259,7 +264,7 @@ def test_cross_user_conversation_isolation(client):
     conversation_a = create_test_conversation(client)
 
     with httpx.Client(
-        base_url="http://127.0.0.1:8000",
+        base_url=BASE_URL,
         headers={"X-API-Key": second_key},
         timeout=120.0,
     ) as client_b:
