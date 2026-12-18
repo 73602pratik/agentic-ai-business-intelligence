@@ -1,0 +1,147 @@
+.modal {
+  margin: auto;
+  padding: 0;
+  width: min(610px, calc(100vw - 32px));
+  max-height: 86dvh;
+  border-radius: 18px;
+  color: var(--ink);
+  box-shadow: 0 25px 100px #0b193c30;
+}
+.modal.wide {
+  width: min(1120px, calc(100vw - 32px));
+}
+.modal::backdrop {
+  background: #172a4e55;
+  backdrop-filter: blur(3px);
+}
+.modal-inner {
+  padding: 24px;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  color: #455570;
+  line-height: 1.65;
+}
+.stack a {
+  color: #2655ce;
+  text-decoration: underline;
+}
+.setting-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 14px 0 0;
+}
+.setting-row:hover {
+  color: var(--blue);
+}
+.stack input[type='checkbox'] {
+  accent-color: var(--blue);
+  width: 17px;
+  height: 17px;
+}
+.account label {
+  display: grid;
+  gap: 5px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+}
+.account input,
+.search-box {
+  border: 1px solid #cdd5e1;
+  border-radius: 9px;
+  padding: 10px 12px;
+  width: 100%;
+  font-size: 14px;
+  font-weight: 430;
+}
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #6980a3;
+  margin-bottom: 12px;
+}
+.search-box input {
+  width: 100%;
+  outline: none;
+  color: var(--ink);
+}
+.search-box:focus-within {
+  border-color: #7495fc;
+  box-shadow: 0 0 0 3px #eef3ff;
+}
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.picker button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 9px;
+  color: #40516f;
+}
+.picker button:hover {
+  color: #204cd4;
+  background: #f2f6ff;
+}
+.error-text {
+  color: #a43720;
+}
+.info-list {
+  font-size: 13px;
+  display: grid;
+  grid-template-columns: 30% 1fr;
+  gap: 14px 15px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.info-list dt {
+  color: var(--muted);
+}
+.info-list dd {
+  color: var(--ink);
+}
+.toast,
+.hint {
+  position: fixed;
+  bottom: 25px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #162442;
+  color: white;
+  border-radius: 10px;
+  padding: 10px 17px;
+  font-size: 13px;
+  z-index: 32;
+  box-shadow: 0 4px 22px #16244230;
+}
+.hint {
+  position: absolute;
+  bottom: 100%;
+  font-size: 12px;
+  white-space: nowrap;
+  padding: 5px 10px;
+}
+@media (max-width: 620px) {
+  .modal-inner {
+    padding: 17px;
+  }
+  .modal.wide .modal-inner {
+    padding: 12px;
+  }
+  .modal.wide .result-tab svg {
+    display: none;
+  }
+  .account input,
+  .search-box input {
+    font-size: 16px;
+  }
+}
