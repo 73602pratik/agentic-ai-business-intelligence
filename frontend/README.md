@@ -1,0 +1,71 @@
+# Meridian · Agentic business intelligence
+
+Next.js, TypeScript, Tailwind CSS and Recharts provide a chat workspace for the existing FastAPI application. All frontend configuration, scripts and tests live here. Node.js 22.14 or newer is required.
+
+## Use the local app
+
+Open [Meridian](http://127.0.0.1:3000). The first conversation uses local, precomputed data. Choose **Sign in** and enter `user_a` or `user_b`. Their passwords are the corresponding `BI_PASSWORD_USER_A` and `BI_PASSWORD_USER_B` entries in your private `frontend/.env.local`. Keep the file out of source control. Backend API keys are for the server only.
+
+* **New chat** starts a conversation on the first submitted question. Try “Show monthly net revenue from January to November 2011.” Then ask “What about 2010?”
+* **Search chats** searches the loaded titles. **Saved chats** stores shortcuts on this device, separated by account. The API exposes up to 100 recent conversations and 100 recent messages per conversation.
+* **Chart**, **Table** and **SQL** show the same result. Switch between line and bar charts, expand the result, sort rows or download the returned data. Forecast tables separate actual values from estimates.
+* **Key insights** expands the service's findings and recommendations. Select the agent name for the interpreted question, plan, date window, result count, cache state and query duration.
+* **Metric explorer** sends a structured request for a selected metric and period. In live mode, click **Run query** to use the warehouse. **Ask in chat** sends the question into the active conversation.
+* Press Ctrl+K to search, Enter to send and Shift+Enter for a new line. Stopping a request ends the browser wait. Reopen the conversation to see whether the backend completed it.
+
+## Start both services
+
+From the repository root, run the following in PowerShell. The Python environment, PostgreSQL database, local API keys and Databricks CLI profile must already be configured for the existing backend.
+
+```powershell
+Set-Location frontend
+npm ci
+# First setup only, skip this if .env.local already exists
+npm run setup:local
+npm run dev:full
+```
+
+The setup script reads just the two API keys it needs from `../backend/.env`, generates two different local sign-in passwords and writes `.env.local` once. It refuses to overwrite an existing file. If you rotate a backend key, update the matching frontend variable manually. The combined runner launches the existing virtual environment's Python with bytecode writes disabled on port 8000 and Next.js on port 3000. Both listen on loopback. Stop them together with Ctrl+C.
+
+For a production build on the same workstation run `npm run build` followed by `npm run start:full`. When FastAPI is already running, use `npm run dev` or `npm start` to launch just Next.js. For a demo without the backend, run `npm ci` and `npm run dev` with no environment file.
+
+## Other backends and deployment
+
+| Backend | BI_BACKEND_URL | Key source |
+| --- | --- | --- |
+| Local Python | http://127.0.0.1:8000 | Local backend environment |
+| Development Docker | http://127.0.0.1:8001 | Development container environment |
+| Staging Docker | http://127.0.0.1:8002 | Staging container environment |
+
+Copy `.env.example` to `.env.local` for manual configuration, or use `npm run setup:local -- --staging` on first setup for staging. Set the correct URL and keys for that environment, then restart Next.js. A healthy FastAPI endpoint does not establish Databricks connectivity. The existing staging container needs a valid Databricks credential for both SQL and model inference. A 403 with “Invalid Token” from Databricks calls for a refreshed credential in the backend deployment.
+
+Browsers use same-origin Next.js routes. Next.js verifies a signed HttpOnly session and forwards the appropriate account's API key to FastAPI. Sessions last eight hours. Credentials never need a `NEXT_PUBLIC_` prefix. The two local accounts are intended for development. For public deployment use a trusted identity provider, HTTPS, centralized rate limiting and a private FastAPI service. See [server routes and authentication](src/lib/server/README.md).
+
+## Quality checks
+
+```powershell
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run test:e2e
+```
+
+The browser tests use installed Google Chrome on Windows. Other platforms default to Playwright Chromium, installed with `npx playwright install chromium`. The tests start or reuse a production frontend on port 3000.
+
+The following opt-in checks require the full stack running. The first creates a test conversation under `user_a`, verifies that `user_b` cannot read it, checks an analytical benchmark and sends two questions. It uses Databricks SQL and model resources, which may incur usage charges. The browser check reopens that conversation, inspects the available metrics and signs out in an isolated browser.
+
+```powershell
+npm run check:live
+$env:BI_LIVE_BROWSER = '1'
+npm run test:e2e
+Remove-Item Env:BI_LIVE_BROWSER
+```
+
+## Demo data
+
+Aggregated from [Online Retail II](https://doi.org/10.24432/C5CG6D), Daqing Chen, UCI Machine Learning Repository, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Coverage runs from 1 December 2009 through 9 December 2011. December 2011 is partial. The example chart compares complete months only. No raw invoice or customer records ship with the UI.
+
+The demo handles a limited set of questions using deterministic rules. It shows equivalent SQL for inspection. Forecasts use local validation and test periods. Demo messages and bookmarks remain in browser storage. Live chat history is retrieved from FastAPI. Live failures surface explicitly and never substitute demo values.
+
+To reproduce the aggregates with Python and DuckDB available, run `python scripts/aggregate_sample.py` from here. It reads the existing local Parquet file, reconciles overlapping sheets, checks both annual benchmark amounts and replaces only `src/lib/sample/aggregates.json`.

@@ -1,0 +1,145 @@
+.explorer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.field {
+  min-width: 0;
+  position: relative;
+  display: grid;
+  gap: 6px;
+  color: #172339;
+  font-weight: 550;
+}
+
+.field select {
+  appearance: none;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #d8dfe9;
+  background: white;
+  border-radius: 8px;
+  height: 42px;
+  padding: 0 34px 0 12px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 450;
+  text-overflow: ellipsis;
+}
+
+.field select:disabled {
+  color: #64748b;
+  background: #f7f9fd;
+  cursor: default;
+}
+
+.field select:enabled:hover,
+.action:hover {
+  border-color: #acb9ce;
+}
+
+.field svg {
+  position: absolute;
+  pointer-events: none;
+  bottom: 13px;
+  right: 12px;
+  color: #64748b;
+}
+
+.result {
+  padding: 16px 18px;
+  background: #f7f9fd;
+  border: 1px solid #e2e7ee;
+  border-radius: 10px;
+}
+
+.value {
+  color: #172339;
+  font-size: clamp(22px, 6vw, 30px);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  margin: 4px 0;
+}
+
+.query {
+  min-width: 0;
+  border-block: 1px solid #e2e7ee;
+  color: #43526b;
+}
+
+.query summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  cursor: pointer;
+  font-weight: 500;
+  list-style: none;
+}
+
+.query summary::-webkit-details-marker {
+  display: none;
+}
+
+.query[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+
+.query pre {
+  max-height: 180px;
+  padding-right: 42px;
+  overflow: auto;
+  margin-bottom: 10px;
+}
+
+.error {
+  color: #ab3245;
+  overflow-wrap: anywhere;
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+  gap: 7px;
+  border: 1px solid #d8dfe9;
+  border-radius: 8px;
+  padding: 0 14px;
+  min-height: 40px;
+  font-size: 14px;
+  font-weight: 550;
+  color: #172339;
+  cursor: pointer;
+}
+
+.action[data-primary='true'] {
+  color: white;
+  border-color: transparent;
+  background: #325ff2;
+}
+
+.action[data-primary='true']:hover {
+  background: #254cce;
+}
+
+.action:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+@media (max-width: 420px) {
+  .action {
+    width: 100%;
+  }
+  .field select {
+    padding-left: 9px;
+    font-size: 16px;
+  }
+}
