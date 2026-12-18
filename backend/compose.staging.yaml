@@ -1,0 +1,59 @@
+name: agentic-bi-staging
+
+services:
+
+  postgres:
+    image: postgres:18
+
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Database name required}
+      POSTGRES_USER: ${POSTGRES_USER:?Database user required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Database password required}
+
+    volumes:
+      - postgres_data:/var/lib/postgresql
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  backend:
+    image: agentic-bi-backend:staging
+
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    profiles:
+      - api
+
+    restart: unless-stopped
+
+    env_file:
+      - .env.staging
+
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      DATABRICKS_AUTH_TYPE: pat
+      DATABRICKS_TOKEN: "${DATABRICKS_TOKEN:-}"
+
+    ports:
+      - "127.0.0.1:8002:8000"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
