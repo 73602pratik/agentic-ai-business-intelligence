@@ -26,6 +26,29 @@ def get_workspace_client(hostname: str) -> WorkspaceClient:
     if not host.startswith("https://"):
         host = f"https://{host}"
 
+    auth_type = os.getenv(
+        "DATABRICKS_AUTH_TYPE", "cli"
+    ).strip().lower()
+
+    # Docker authentication
+    if auth_type == "pat":
+
+        token = os.getenv(
+            "DATABRICKS_TOKEN", ""
+        ).strip()
+
+        if not token:
+            raise ValueError(
+                "Databricks access token is missing."
+            )
+
+        return WorkspaceClient(
+            host=host,
+            token=token,
+            auth_type="pat",
+        )
+
+    # Existing Windows authentication
     return WorkspaceClient(
         host=host,
         profile=settings.LLM_DATABRICKS_PROFILE,
