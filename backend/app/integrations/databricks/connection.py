@@ -2,14 +2,20 @@
 """Manage authenticated Databricks SQL connections."""
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
+from threading import local
+from time import monotonic
 
 from databricks import sql
+from databricks.sdk import WorkspaceClient
 from databricks.sql.client import Connection
 from dotenv import load_dotenv
-from functools import lru_cache
-from databricks.sdk import WorkspaceClient
+
 from app.core.config import get_settings
+
 # Locate the backend root directory.
 BASE_DIR = Path(__file__).resolve().parents[3]
 
@@ -55,7 +61,39 @@ def get_workspace_client(hostname: str) -> WorkspaceClient:
         auth_type="databricks-cli",
     )
 
-def get_connection() -> Connection:
+
+_worker = local()
+_SESSION_LIFETIME_SECONDS = 120
+
+
+@contextmanager
+def get_connection() -> Iterator[Connection]:
+    """Reuse one read-only warehouse session per worker, never across threads."""
+    # Both callers use the same service identity and create a fresh cursor per query.
+    idle = getattr(_worker, "idle", None)
+    _worker.idle = None
+    if idle and idle[0].open and monotonic() < idle[1]:
+        connection, expires = idle
+    else:
+        if idle and idle[0].open:
+            idle[0].close()
+        connection = _open_connection()
+        expires = monotonic() + _SESSION_LIFETIME_SECONDS
+
+    try:
+        yield connection
+    except BaseException:
+        # Never return a failed session to the next request.
+        connection.close()
+        raise
+    else:
+        if _worker.idle is None and connection.open and monotonic() < expires:
+            _worker.idle = (connection, expires)
+        else:
+            connection.close()
+
+
+def _open_connection() -> Connection:
     """Create and return a Databricks SQL connection."""
     settings = get_settings()
 

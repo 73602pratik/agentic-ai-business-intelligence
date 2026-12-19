@@ -8,14 +8,19 @@ from pydantic import ValidationError
 from app.llm.gateway import invoke_llm
 from app.llm.intent import IntentValidationError
 from app.llm.prompts import SUPERVISOR_SYSTEM_PROMPT
-
-from app.schemas.analytics import (
-    SupervisorDecision,
-    AnalyticsIntent,
-)
-
 from app.orchestration.state import AgentState
-
+from app.query_engine.planner import (
+    RANK_COUNT,
+    REVENUE_METRIC,
+    explicit_metric_plan,
+    optimize_query_plan,
+)
+from app.schemas.analytics import (
+    AnalyticsIntent,
+    SupervisorDecision,
+)
+from app.schemas.query_plan import QueryPlanningDecision
+from app.semantic.registry import load_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -23,15 +28,6 @@ logger = logging.getLogger(__name__)
 # ======================================
 # DETERMINISTIC ROUTING PATTERNS
 # ======================================
-
-RANK_COUNT = (
-    r"(?:[1-9][0-9]{0,2}|one|two|three|four|five|"
-    r"six|seven|eight|nine|ten)"
-)
-
-REVENUE_METRIC = (
-    r"(?:net revenue|gross sales|revenue)"
-)
 
 HISTORICAL_SCOPE = (
     r"(?: in [a-z]+(?:[ '-][a-z]+){0,7})?"
@@ -91,6 +87,17 @@ def supervisor_agent(state: AgentState) -> AgentState:
     question = state["question"]
 
     logger.info("Supervisor Agent activated")
+
+    plan = explicit_metric_plan(question)
+    if plan is not None:
+        plan = optimize_query_plan(plan)
+        domain = load_catalog().metrics[plan.metric].domain
+        return {
+            "selected_agent": "product" if "product" in plan.dimensions else domain,
+            "routing_reason": "Explicit metric and reporting period matched the catalog.",
+            "planning_decision": QueryPlanningDecision(status="query", plan=plan, message=None),
+            "status": "pending",
+        }
 
     # 1. Attempt deterministic routing.
     decision = try_rule_based_routing(question)
