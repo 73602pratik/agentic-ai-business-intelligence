@@ -1,6 +1,7 @@
 
 import json
 import logging
+import re
 
 from pydantic import (
     BaseModel,
@@ -11,8 +12,9 @@ from pydantic import (
 
 from app.llm.gateway import invoke_llm
 from app.llm.intent import IntentValidationError
-from app.schemas.query_plan import QueryPlan
+from app.query_engine.planner import explicit_metric_plan
 from app.schemas.forecast import ForecastRequest
+from app.schemas.query_plan import QueryPlan
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +166,25 @@ def resolve_question(
         logger.info(
             "Context resolution skipped | no history")
         return question
+
+    # Reuse only a directly recognized, unfiltered exchange. An older plan may belong
+    # to a different question, so verify it against the immediately preceding turn.
+    if (
+        previous_forecast is None
+        and previous_plan is not None
+        and len(history) >= 2
+        and history[-2]["role"] == "user"
+        and history[-1]["role"] == "assistant"
+        and explicit_metric_plan(history[-2]["content"]) == previous_plan
+    ):
+        if explicit_metric_plan(question) is not None:
+            return question
+        followup = re.fullmatch(
+            r"(?:what|how) about ((?:19|20)[0-9]{2})[?.]?", question.strip(), re.IGNORECASE
+        )
+        if followup:
+            # Change just the year, preserving e.g. January through November.
+            return re.sub(r"[0-9]{4}", followup[1], history[-2]["content"])
 
     context_payload = {
         "latest_question": question,

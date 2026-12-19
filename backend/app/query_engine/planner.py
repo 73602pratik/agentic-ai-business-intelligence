@@ -2,27 +2,114 @@
 """Natural-language query planning using the configured LLM."""
 
 import logging
-from datetime import timedelta
+import re
+from datetime import date, timedelta
+
 from pydantic import ValidationError
 
-from app.schemas.query_plan import (
-    QueryPlanningDecision,
-)
-from app.schemas.query_plan import QueryPlan
-from app.semantic.registry import (
-    validate_query_plan,
-    SemanticValidationError,
-)
-from app.orchestration.state import AgentState
 from app.llm.gateway import invoke_llm
+from app.llm.intent import IntentValidationError
 from app.llm.prompts import (
     build_query_planner_prompt,
 )
-
-from app.llm.intent import IntentValidationError
-
+from app.orchestration.state import AgentState
+from app.schemas.query_plan import (
+    MAX_ROW_LIMIT,
+    QueryPlan,
+    QueryPlanningDecision,
+)
+from app.semantic.registry import (
+    SemanticValidationError,
+    load_catalog,
+    validate_query_plan,
+)
 
 logger = logging.getLogger(__name__)
+
+_MONTHS = (
+    "january february march april may june july august september october november december"
+).split()
+_METRIC_ALIASES = {
+    "unique customers": "unique_customers",
+    "how many unique customers purchased": "unique_customers",
+    "how many unique customers made a purchase": "unique_customers",
+    "how many orders were placed": "total_orders",
+    "total net revenue": "net_revenue",
+    "total gross sales": "gross_sales",
+}
+_NUMBERS = "one two three four five six seven eight nine ten".split()
+RANK_COUNT = rf"(?:[1-9][0-9]{{0,2}}|{'|'.join(_NUMBERS)})"
+REVENUE_METRIC = r"(?:net revenue|gross sales|revenue)"
+
+
+def _ranking_plan(text: str) -> QueryPlan | None:
+    """Only unfiltered, annual top-N requests with an explicit count and measure."""
+    scope = rf"({RANK_COUNT}) (products|countries)"
+    period = rf"({REVENUE_METRIC}) in ((?:19|20)[0-9]{{2}})"
+    match = re.fullmatch(rf"(?:show|list) (?:the )?top {scope} by {period}", text)
+    if not match:
+        match = re.fullmatch(rf"which {scope} generated the (?:most|highest) {period}", text)
+    if not match:
+        return None
+    count, group, measure, year_text = match.groups()
+    limit = int(count) if count.isdigit() else _NUMBERS.index(count) + 1
+    if limit > MAX_ROW_LIMIT:
+        return None
+    year = int(year_text)
+    metric = (
+        load_catalog().business.default_revenue_metric
+        if measure == "revenue"
+        else measure.replace(" ", "_")
+    )
+    return QueryPlan(
+        metric=metric,
+        dimensions=["product", "product_description"] if group == "products" else ["country"],
+        start_date=date(year, 1, 1),
+        end_date_exclusive=date(year + 1, 1, 1),
+        order_by=metric,
+        order_direction="desc",
+        limit=limit,
+    )
+
+
+def explicit_metric_plan(question: str) -> QueryPlan | None:
+    """Recognize only a complete metric and period. Never discard extra filters or qualifiers."""
+    text = " ".join(question.lower().split()).rstrip("?.")
+    if text.startswith(("which ", "show top ", "show the top ", "list ")):
+        return _ranking_plan(text)
+    match = re.fullmatch(
+        r"(?:(?:show(?: me)?|what was|what were) (?:our |the )?)?"
+        r"(?P<monthly>monthly )?(?P<metric>[a-z ]+?)(?P<quarter> by quarter)? "
+        r"(?:(?:in|for) (?:(?P<month>[a-z]+) )?|from (?P<first>[a-z]+) to (?P<last>[a-z]+) )"
+        r"(?P<year>(?:19|20)[0-9]{2})",
+        text,
+    )
+    if not match or (match["monthly"] and match["quarter"]):
+        return None
+
+    metrics = {definition.name.lower(): key for key, definition in load_catalog().metrics.items()}
+    metric = metrics.get(match["metric"]) or _METRIC_ALIASES.get(match["metric"])
+    if not metric:
+        return None
+
+    year = int(match["year"])
+    try:
+        first = _MONTHS.index(match["month"] or match["first"] or "january") + 1
+        last = _MONTHS.index(match["month"] or match["last"] or "december") + 1
+    except ValueError:
+        return None
+    if first > last:
+        return None
+
+    dimensions = ["month"] if match["monthly"] else []
+    if match["quarter"]:
+        dimensions = ["year", "quarter"]
+    return QueryPlan(
+        metric=metric,
+        dimensions=dimensions,
+        start_date=date(year, first, 1),
+        end_date_exclusive=date(year + last // 12, last % 12 + 1, 1),
+    )
 
 
 # ==========================================
@@ -257,7 +344,8 @@ def plan_for_agent(
 ) -> AgentState:
     """Run advanced query planning for an analytical agent."""
 
-    decision = plan_question(
+    # The supervisor may already have supplied a validated, unambiguous plan.
+    decision = state.get("planning_decision") or plan_question(
         question=state["question"],
         agent_instructions=agent_instructions,
     )

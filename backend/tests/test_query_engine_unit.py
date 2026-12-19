@@ -1,16 +1,21 @@
 """Unit tests for the deterministic SQL query engine."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import is_dataclass, replace
+from threading import local
+from unittest.mock import Mock
 
 import pytest
 from pydantic import ValidationError
-from dataclasses import is_dataclass,replace
-from app.schemas.query_plan import QueryPlan
+
+from app.integrations.databricks import connection as warehouse
 from app.query_engine.builder import build_query
 from app.query_engine.validator import (
     SQLValidationError,
     validate_query,
 )
+from app.schemas.query_plan import QueryPlan
 
 
 def make_plan(**overrides) -> QueryPlan:
@@ -273,3 +278,30 @@ def test_quoted_filter_value_is_parameterized():
     assert query.sql.count("?") == len(query.parameters)
 
     validate_query(plan, query)
+
+
+def test_warehouse_reuses_healthy_sessions_only_on_the_same_thread(monkeypatch):
+    monkeypatch.setattr(warehouse, "_worker", local())
+    monkeypatch.setattr(warehouse, "_open_connection", lambda: Mock(open=True))
+    monkeypatch.setattr(warehouse, "monotonic", lambda: 0)
+
+    def use_session():
+        with warehouse.get_connection() as session:
+            return session
+
+    first = use_session()
+    assert use_session() is first
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        assert worker.submit(use_session).result() is not first
+    assert use_session() is first
+
+    monkeypatch.setattr(warehouse, "monotonic", lambda: warehouse._SESSION_LIFETIME_SECONDS)
+    replacement = use_session()
+    first.close.assert_called_once()
+    assert replacement is not first
+
+    with pytest.raises(RuntimeError, match="query failed"), warehouse.get_connection() as session:
+        assert session is replacement
+        raise RuntimeError("query failed")
+    replacement.close.assert_called_once()
+    assert use_session() is not replacement
