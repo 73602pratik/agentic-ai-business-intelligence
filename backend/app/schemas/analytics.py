@@ -9,7 +9,7 @@ from typing import Literal
 from app.schemas.query_plan import QueryPlanningDecision
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from uuid import UUID
-from app.schemas.forecast import ForecastPlanningDecision, ForecastRequest, ForecastResult
+from app.schemas.forecast import ForecastPlanningDecision, ForecastResult
 
 class AnalyticsRequest(BaseModel):
     """Incoming business analytics request."""

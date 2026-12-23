@@ -5,7 +5,6 @@ import logging
 
 from decimal import Decimal
 from typing import Literal
-from unittest import result
 
 from langgraph.graph import (
     StateGraph,
@@ -439,7 +438,7 @@ def format_advanced_answer(
             answer += (
                 f"\n\nShowing {result.row_count} results. "
                 "Additional matching results are available."
-        )
+            )
 
     # Historical coverage warning
     if result.coverage_warning:
@@ -452,14 +451,6 @@ def format_advanced_answer(
         )
 
     return answer
-
-    # The configured result limit was reached.
-    if result.has_more_rows:
-
-        answer += (
-        f"\n\nShowing {result.row_count} results. "
-        "Additional matching results are available."
-        )
 
 # ==========================================
 # 7. FINAL RESPONSE GENERATION

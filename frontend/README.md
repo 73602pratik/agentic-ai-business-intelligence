@@ -15,10 +15,10 @@ Open [Meridian](http://127.0.0.1:3000). The first conversation uses local, preco
 
 ## Start both services
 
-From the repository root, run the following in PowerShell. The Python environment, PostgreSQL database, local API keys and Databricks CLI profile must already be configured for the existing backend.
+Complete the [backend setup](../backend/README.md) first. From the repository root, run the following in Git Bash or PowerShell.
 
-```powershell
-Set-Location frontend
+```bash
+cd frontend
 npm ci
 # First setup only, skip this if .env.local already exists
 npm run setup:local
@@ -30,6 +30,8 @@ The setup script reads just the two API keys it needs from `../backend/.env`, ge
 For a production build on the same workstation run `npm run build` followed by `npm run start:full`. When FastAPI is already running, use `npm run dev` or `npm start` to launch just Next.js. For a demo without the backend, run `npm ci` and `npm run dev` with no environment file.
 
 ## Other backends and deployment
+
+For the full private Docker stack, follow the [deployment guide](../README.md#private-deployment). Its generated root `.env.production` is independent of `frontend/.env.local`. The following ports apply when running Next.js on the workstation.
 
 | Backend | BI_BACKEND_URL | Key source |
 | --- | --- | --- |
@@ -43,7 +45,9 @@ Browsers use same-origin Next.js routes. Next.js verifies a signed HttpOnly sess
 
 ## Quality checks
 
-```powershell
+From `frontend/` in Git Bash, run the standard checks.
+
+```bash
 npm run lint
 npm run typecheck
 npm test
@@ -55,11 +59,9 @@ The browser tests use installed Google Chrome on Windows. Other platforms defaul
 
 The following opt-in checks require the full stack running. The first creates a test conversation under `user_a`, verifies that `user_b` cannot read it, checks an analytical benchmark and sends two questions. It uses Databricks SQL and model resources, which may incur usage charges. The browser check reopens that conversation, inspects the available metrics and signs out in an isolated browser.
 
-```powershell
+```bash
 npm run check:live
-$env:BI_LIVE_BROWSER = '1'
-npm run test:e2e
-Remove-Item Env:BI_LIVE_BROWSER
+BI_LIVE_BROWSER=1 npm run test:e2e
 ```
 
 ## Demo data

@@ -1,6 +1,8 @@
 import type { NextConfig } from 'next';
 
 const config: NextConfig = {
+  // Keep npm start available for workstation builds.
+  output: process.env.MERIDIAN_STANDALONE === '1' ? 'standalone' : undefined,
   devIndicators: false,
   poweredByHeader: false,
   turbopack: { root: process.cwd() },

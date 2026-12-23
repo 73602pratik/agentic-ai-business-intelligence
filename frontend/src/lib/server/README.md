@@ -14,7 +14,7 @@ Set the following values in `frontend/.env.local` and restart Next.js. Never com
 | `BI_API_KEY_USER_B` | The backend's distinct `API_KEY_USER_B` value. |
 | `BI_PASSWORD_USER_B` | A separate, strong frontend password for `user_b`. |
 
-Configure either complete pair or both. Duplicated API keys disable live access because FastAPI would resolve both users to the first owner. Keep the backend on a private network. Its current structured analytics endpoint can be called directly without authentication, even though this proxy requires a session.
+Configure either complete pair or both. Duplicated API keys disable live access because FastAPI would resolve both users to the first owner. Keep FastAPI on a private network. It requires an account key for chat, conversations, the metric catalog and structured queries. The health check remains public.
 
 ## Session
 

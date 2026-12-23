@@ -103,6 +103,13 @@ def test_api_contract(client):
     ]
 
 
+def test_authenticated_metric_catalog(client):
+    response = client.get("/api/v1/analytics/metrics")
+
+    assert response.status_code == 200
+    assert any(metric["metric_id"] == "net_revenue" for metric in response.json())
+
+
 def test_postgresql_connection():
     """Verify an actual PostgreSQL connection."""
 
@@ -234,7 +241,7 @@ def test_chat_history_persistence(client):
     ],
 )
 def test_missing_or_invalid_api_key(client, headers):
-    """Unauthorized requests must not access conversations."""
+    """Reject unauthorized requests before conversation or metric lookup."""
 
     conversation_id = create_test_conversation(client)
 
@@ -243,6 +250,20 @@ def test_missing_or_invalid_api_key(client, headers):
         headers=headers,
         timeout=15.0,
     ) as unauthorized_client:
+
+        assert unauthorized_client.get("/api/v1/analytics/metrics").status_code == 401
+
+        # An unknown metric keeps this test offline even if authentication regresses.
+        query = unauthorized_client.post(
+            "/api/v1/analytics/query",
+            json={
+                "metric": "unknown_metric",
+                "start_date": "2011-01-01",
+                "end_date_exclusive": "2012-01-01",
+            },
+        )
+        assert query.status_code == 401
+        assert query.json()["detail"]["code"] == "UNAUTHORIZED"
 
         response = unauthorized_client.get(
             f"/api/v1/conversations/"

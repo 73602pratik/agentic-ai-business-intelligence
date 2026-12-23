@@ -1,0 +1,66 @@
+# Meridian backend
+
+FastAPI serves the analytics API. PostgreSQL stores conversation history and ownership. Databricks provides the retail warehouse and model endpoint. A new PostgreSQL database contains no retail transactions.
+
+## Local setup in Git Bash
+
+Run these commands from the repository root. Install uv and make a PostgreSQL server available first. The project uses Python 3.12. The container and CI use PostgreSQL 18.
+
+```bash
+cd backend
+uv sync --locked --python 3.12
+cp -n .env.example .env
+```
+
+Edit `backend/.env` in your editor. Keep one definition of each variable.
+
+| Settings | What to enter |
+| --- | --- |
+| `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | An existing database and login with permission to apply migrations. The example targets local PostgreSQL on port 5432. |
+| `API_KEY_USER_A`, `API_KEY_USER_B` | Two distinct random keys of at least 32 characters. Each maps to a separate conversation owner. |
+| Databricks connection and model | Use the values described below. |
+| `QUERY_CACHE_ENABLED` | Disabled by default. Keep it off when measuring uncached responses. |
+
+To generate one random key locally, run `uv run python -c "import secrets; print(secrets.token_hex(32))"`. Run it separately for each account. Do not share the output. The browser uses separate passwords generated during [frontend setup](../README.md#local-development).
+
+After configuring PostgreSQL, run the following from `backend/`.
+
+```bash
+uv run alembic upgrade head
+uv run alembic current
+cd ..
+```
+
+Continue with [local development](../README.md#local-development) to launch both services. To run only the API, execute `uv run uvicorn app.main:app --host 127.0.0.1 --port 8000` from `backend/`.
+
+## Databricks prerequisites
+
+- `DATABRICKS_SERVER_HOSTNAME` is the workspace hostname without a protocol or path.
+- `DATABRICKS_HTTP_PATH` is the SQL warehouse HTTP path. The identity needs warehouse access and read access to the five tables in the [catalog](app/semantic/catalog.yaml) under `workspace.retail_gold`.
+- `LLM_DATABRICKS_ENDPOINT` is the model endpoint identifier used through the workspace gateway. Grant the identity permission to query it.
+- For local CLI authentication, use `cli` for both `DATABRICKS_AUTH_TYPE` and `LLM_DATABRICKS_AUTH`. Set `LLM_DATABRICKS_PROFILE` to your signed-in profile. The example uses `retail-bi`.
+- For a token, set both authentication modes to `pat` and supply `DATABRICKS_TOKEN`. The [production Compose stack](../README.md#private-deployment) sets the two modes automatically.
+
+The raw dataset is not bundled with the API. The warehouse tables must already exist. The [frontend demo](../README.md#demo) runs independently of Databricks.
+
+## API and tests
+
+Use [OpenAPI docs](http://127.0.0.1:8000/docs) when running locally. `GET /api/v1/health` is a liveness check. The metric catalog, structured query, conversation and chat endpoints require `X-API-Key`. The [frontend proxy](../frontend/src/lib/server/README.md) handles this header for browser requests.
+
+From `backend/`, run the default tests without external queries.
+
+```bash
+uv run ruff check --select E9,F63,F7,F82 app tests
+uv run pytest -q
+```
+
+The integration suite uses a running API and creates conversations. The [CI workflow](../.github/workflows/backend-ci.yml) shows how to run it against a disposable PostgreSQL database with temporary keys. Keep `BI_RUN_LIVE_CHAT` and `BI_RUN_AGENT_EVAL` disabled unless you intend to use Databricks.
+
+## Troubleshooting
+
+| Symptom | First check |
+| --- | --- |
+| Login fails | Confirm that the two API keys are distinct, match the frontend environment and are at least 32 characters long. Verify the migration revision. |
+| The catalog loads but a query fails | Check the warehouse HTTP path, credentials, table access and warehouse status. |
+| Simple totals work but complex questions fail | Verify the model endpoint, profile or token and model access. Explicit totals can skip the model. |
+| Port 3000 or 8000 is occupied | Reuse the running workspace, or stop its original terminal with Ctrl+C before starting another copy. |

@@ -70,7 +70,7 @@ mlartifacts/
 logs/
 
 # ==============================
-# Frontend (Future Development)
+# Frontend build output
 # ==============================
 node_modules/
 .next/

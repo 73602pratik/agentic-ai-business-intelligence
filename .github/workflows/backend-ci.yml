@@ -101,3 +101,13 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Test the production build on desktop and mobile
         run: npm run test:e2e -- --reporter=line
+      - name: Validate the deployment configuration with temporary credentials
+        working-directory: .
+        env:
+          DATABRICKS_SERVER_HOSTNAME: test.invalid
+          DATABRICKS_HTTP_PATH: /sql/1.0/warehouses/test-only
+          LLM_DATABRICKS_ENDPOINT: test-only
+          DATABRICKS_TOKEN: offline-test-placeholder
+        run: |
+          npm --prefix frontend run setup:production
+          docker compose --env-file .env.production -f compose.production.yaml config --quiet
