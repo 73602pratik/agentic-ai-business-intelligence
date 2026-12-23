@@ -1,14 +1,14 @@
 
 """REST API endpoints for business analytics."""
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.schemas.analytics import (
     AnalyticsRequest,
     AnalyticsResponse,
     MetricInfo,
 )
-
+from app.security.auth import get_current_user
 from app.services.analytics_service import (
     AnalyticsService,
     UnsupportedMetricError,
@@ -20,6 +20,7 @@ from app.services.analytics_service import (
 router = APIRouter(
     prefix="/analytics",
     tags=["Analytics"],
+    dependencies=[Depends(get_current_user)],
 )
 
 

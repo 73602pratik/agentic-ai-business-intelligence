@@ -1,6 +1,7 @@
-// Start the unmodified local FastAPI app and the UI from the frontend directory.
+// Start FastAPI and Next.js together from the frontend directory.
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { parseEnv } from 'node:util';
 import { setTimeout as wait } from 'node:timers/promises';
 import { resolve } from 'node:path';
@@ -19,6 +20,23 @@ if (local.BI_BACKEND_URL !== origin) {
   throw Error(
     'The full stack command expects BI_BACKEND_URL=' + origin + '. For Docker, run the frontend alone.',
   );
+}
+
+// Check both ports before starting either service. A health response from an
+// existing API must never be mistaken for the child this launcher starts.
+for (const port of [3000, 8000]) {
+  const probe = createServer();
+  try {
+    await new Promise((resolve, reject) => {
+      probe.once('error', reject);
+      probe.listen(port, '127.0.0.1', () => probe.close(resolve));
+    });
+  } catch (error) {
+    if (error.code !== 'EADDRINUSE') throw error;
+    console.error(`Port ${port} is already in use. No new services were started.`);
+    console.error('If Meridian is running, open http://127.0.0.1:3000 or stop it with Ctrl+C first.');
+    process.exit(1);
+  }
 }
 
 const children = new Set();

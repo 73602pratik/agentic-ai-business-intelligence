@@ -1,0 +1,93 @@
+name: meridian
+
+x-database: &database
+  POSTGRES_DB: meridian
+  POSTGRES_USER: meridian
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment: *database
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "meridian", "-d", "meridian"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  migrate:
+    image: ${COMPOSE_PROJECT_NAME}-backend:latest
+    pull_policy: never
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    environment:
+      <<: *database
+      POSTGRES_HOST: postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    image: ${COMPOSE_PROJECT_NAME}-backend:latest
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      <<: *database
+      POSTGRES_HOST: postgres
+      APP_ENV: production
+      APP_DEBUG: "false"
+      API_KEY_USER_A: ${API_KEY_USER_A:?Set API_KEY_USER_A}
+      API_KEY_USER_B: ${API_KEY_USER_B:?Set API_KEY_USER_B}
+      DATABRICKS_SERVER_HOSTNAME: ${DATABRICKS_SERVER_HOSTNAME:?Set Databricks hostname}
+      DATABRICKS_HTTP_PATH: ${DATABRICKS_HTTP_PATH:?Set SQL warehouse HTTP path}
+      LLM_DATABRICKS_ENDPOINT: ${LLM_DATABRICKS_ENDPOINT:?Set model endpoint}
+      DATABRICKS_AUTH_TYPE: pat
+      LLM_DATABRICKS_AUTH: pat
+      DATABRICKS_TOKEN: ${DATABRICKS_TOKEN:?Set Databricks token}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)
+      interval: 10s
+      # A cold Docker Desktop VM may need time to load the analytics libraries.
+      # A successful probe releases the frontend immediately.
+      start_period: 3m
+      timeout: 5s
+      retries: 6
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    environment:
+      BI_BACKEND_URL: http://backend:8000
+      BI_API_KEY_USER_A: ${API_KEY_USER_A:?Set API_KEY_USER_A}
+      BI_API_KEY_USER_B: ${API_KEY_USER_B:?Set API_KEY_USER_B}
+      BI_PASSWORD_USER_A: ${BI_PASSWORD_USER_A:?Set password for user_a}
+      BI_PASSWORD_USER_B: ${BI_PASSWORD_USER_B:?Set password for user_b}
+    ports:
+      - "127.0.0.1:${MERIDIAN_PORT:-3000}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/api/session').then(r => r.json())
+          .then(s => process.exit(s.configured === true ? 0 : 1)).catch(() => process.exit(1))
+      interval: 10s
+      start_period: 30s
+      timeout: 5s
+      retries: 6
+
+volumes:
+  postgres_data:

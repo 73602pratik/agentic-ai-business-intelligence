@@ -7,6 +7,7 @@
   },
   "scripts": {
     "setup:local": "node scripts/setup-local.mjs",
+    "setup:production": "node scripts/setup-local.mjs --production",
     "check:live": "node scripts/check-live.mjs",
     "dev:full": "node scripts/run-local.mjs dev",
     "start:full": "node scripts/run-local.mjs start",

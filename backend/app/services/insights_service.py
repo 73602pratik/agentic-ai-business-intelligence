@@ -3,7 +3,7 @@ from decimal import Decimal, InvalidOperation
 from app.schemas.analytics import (AdvancedAnalyticsResponse,BusinessInsight,)
 from datetime import date,timedelta
 from app.schemas.query_plan import QueryPlan
-from statistics import mean, stdev, median
+from statistics import median
 # ======================================
 # Growth calculation
 # ======================================
