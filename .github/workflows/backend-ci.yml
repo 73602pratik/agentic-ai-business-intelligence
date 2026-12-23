@@ -1,0 +1,103 @@
+name: Meridian CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend and PostgreSQL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+          enable-cache: true
+      - name: Install locked Python dependencies
+        run: uv sync --locked --python 3.12 --no-install-project
+      - name: Check Python syntax and undefined names
+        run: .venv/bin/ruff check --select E9,F63,F7,F82 app tests
+      - name: Migrate the disposable database and run unit and API tests
+        shell: bash
+        env:
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+          POSTGRES_USER: postgres
+          POSTGRES_DB: postgres
+          POSTGRES_PASSWORD: ci-only
+          BI_TEST_BASE_URL: http://127.0.0.1:8000
+          BI_RUN_INTEGRATION: "1"
+          BI_RUN_LIVE_CHAT: "0"
+          BI_RUN_AGENT_EVAL: "0"
+        run: |
+          set -euo pipefail
+          .venv/bin/python -m alembic upgrade head
+          API_KEY_USER_A=$(openssl rand -hex 32)
+          API_KEY_USER_B=$(openssl rand -hex 32)
+          export API_KEY_USER_A API_KEY_USER_B
+          export BI_TEST_API_KEY="$API_KEY_USER_A" BI_TEST_SECOND_API_KEY="$API_KEY_USER_B"
+
+          .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry 45 --retry-connrefused \
+            --retry-delay 1 --max-time 5 "$BI_TEST_BASE_URL/api/v1/health"
+          .venv/bin/python -m pytest -q --tb=short --ignore=tests/test_agent_evaluation.py
+
+  frontend:
+    name: Frontend and browser tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install locked Node dependencies
+        run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Test the production build on desktop and mobile
+        run: npm run test:e2e -- --reporter=line
