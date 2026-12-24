@@ -66,7 +66,21 @@ dc up --build -d --wait
 dc ps -a
 ```
 
-The migration service should exit with code 0. Check that the other three services are healthy. Open [Meridian](http://127.0.0.1:3000), sign in and run a known query. For a different host port, set `MERIDIAN_PORT` in `.env.production`. Use `dc logs --tail=60 migrate backend frontend` to diagnose startup issues. Keep logs private.
+The migration service should exit with code 0. Check that the other three services are healthy. Open [Meridian](http://127.0.0.1:3000). For a different host port, set `MERIDIAN_PORT` in `.env.production` before startup.
+
+**Verify the deployment** — From the repository root in Git Bash, run the first command after each release. It checks both sign-ins, the production environment, the migrated database and the metric catalog. It leaves chat history unchanged and makes no Databricks calls.
+
+```bash
+BI_TARGET=production npm --prefix frontend run check:live -- --ready
+```
+
+Run the next command once to test real warehouse data and model planning. It creates one saved conversation and can incur Databricks charges. The [browser checks](frontend/README.md#quality-checks) can then reopen the result.
+
+```bash
+BI_TARGET=production npm --prefix frontend run check:live -- --model
+```
+
+**Monitor** — Use `dc ps -a` and `dc logs --tail=60 migrate backend frontend` in the same shell. The backend probe checks PostgreSQL every 10 seconds without starting the warehouse. A failure during startup can indicate a failed migration. If readiness passes but a query fails, use the reported request ID to find the matching backend entry. Check SQL warehouse access for a failed annual benchmark and model endpoint permissions for a failed model request. Keep logs private.
 
 **Updates and recovery** — Back up PostgreSQL and verify a restore before applying a release with migrations. Rebuild from the reviewed commit with `dc up --build -d --wait`. To stop, use `dc down`. The named PostgreSQL volume persists. Avoid `down -v` on a data-bearing deployment. Rolling back code does not undo migrations.
 

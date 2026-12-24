@@ -105,6 +105,29 @@ test("signed sessions select only the authenticated user's key and never forward
   assert.match(logout.headers.get('set-cookie')!, /Max-Age=0/);
 });
 
+test('readiness requires a session and forwards safe timing and status information', async (t) => {
+  const fetch = mockBackend(t);
+  assert.equal((await call('health/ready', '')).status, 401);
+  const cookie = await login('user_a');
+  fetch.mock.mockImplementation(async () =>
+    Response.json(
+      { detail: 'private database info' },
+      {
+        status: 503,
+        headers: { 'x-request-id': 'abcd', 'x-response-time-ms': '13.25' },
+      },
+    ),
+  );
+  const result = await call('health/ready', cookie);
+  assert.equal(fetch.mock.calls[1].arguments[0], api + '/api/v1/health/ready');
+  assert.equal(result.status, 503);
+  assert.equal(result.headers.get('x-response-time-ms'), '13.25');
+  assert.equal(result.headers.get('x-request-id'), 'abcd');
+  assert.doesNotMatch(await result.text(), /private database info/);
+  assert.equal((await call('health/ready', cookie, {})).status, 404);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
 test('tampering, expiry and key rotation invalidate the session', async (t) => {
   const fetch = mockBackend(t);
   const cookie = await login('user_a');

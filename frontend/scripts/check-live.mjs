@@ -1,70 +1,137 @@
-// Explicit integration test. Creates one conversation and may start a warehouse.
-import { readFileSync } from 'node:fs';
-import { parseEnv } from 'node:util';
+// --ready verifies sign-in and storage without creating data or waking Databricks.
 import assert from 'node:assert/strict';
+import { parseArgs } from 'node:util';
+import { origin, passwordFor, production } from './live-target.cjs';
+import reference from '../src/lib/sample/aggregates.json' with { type: 'json' };
 
-const origin = 'http://127.0.0.1:3000';
-const secrets = parseEnv(readFileSync('.env.local', 'utf8'));
+const { values } = parseArgs({ options: { ready: { type: 'boolean' }, model: { type: 'boolean' } } });
+if (values.ready && values.model) throw Error('Choose either --ready or --model.');
 
-async function login(username) {
-  const response = await fetch(origin + '/api/session', {
-    method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password: secrets['BI_PASSWORD_' + username.toUpperCase()] }),
+const timings = [];
+async function request(step, path, { body, cookie, status = 200 } = {}) {
+  const start = performance.now();
+  const response = await fetch(origin + '/api/' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { Origin: origin, 'Content-Type': 'application/json', ...(cookie && { Cookie: cookie }) },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(body && cookie ? 125_000 : 20_000),
+    redirect: 'error',
+  }).catch((err) => {
+    throw Error(step + (err.name === 'TimeoutError' ? ' timed out' : ' could not reach ' + origin));
   });
-  assert.equal(response.status, 200, 'Failed to sign in as ' + username);
-  assert.equal((await response.json()).user, username);
-  const cookie = response.headers.get('set-cookie').split(';')[0];
-  return async function call(path, body, status = 200) {
-    const res = await fetch(origin + '/api/v1/' + path, {
-      method: body ? 'POST' : 'GET',
-      headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const result = await res.json();
-    if (res.status !== status)
-      throw Error(
-        path +
-          ' returned ' +
-          res.status +
-          ' ' +
-          result?.detail?.code +
-          ' ' +
-          (res.headers.get('x-request-id') ?? ''),
-      );
-    return result;
-  };
+  const data = await response.json().catch(() => null);
+  const ms = Math.round(performance.now() - start);
+  const api = response.headers.get('x-response-time-ms');
+  const sql = data?.analytics?.execution_time_ms;
+  timings.push({
+    step,
+    HTTP: response.status,
+    'total ms': ms,
+    'API ms': api && Number.isFinite(Number(api)) ? Math.round(Number(api)) : '-',
+    'warehouse ms': data?.cache_hit ? 'cached' : Number.isFinite(sql) ? Math.round(sql) : '-',
+  });
+  if (response.status !== status || !data) {
+    const code = data?.detail?.code;
+    const id = response.headers.get('x-request-id');
+    const reason = /^[A-Z_]{1,60}$/.test(code) ? code : 'Unexpected response';
+    const trace = /^[a-f0-9]{32}$/.test(id) ? ' (request ' + id + ')' : '';
+    throw Error(step + ' failed with HTTP ' + response.status + ' ' + reason + trace);
+  }
+  return { data, response };
 }
 
-const account = await login('user_a');
-const second = await login('user_b');
-assert.equal((await account('health')).status, 'healthy');
-assert.ok((await account('analytics/metrics')).some((m) => m.metric_id === 'net_revenue'));
-console.log('Both logins, backend health and metric catalog passed.');
-const scalar = await account('analytics/query', {
-  metric: 'net_revenue',
-  start_date: '2011-01-01',
-  end_date_exclusive: '2012-01-01',
-});
-assert.equal(Number(scalar.value), 9020933.034);
-console.log('Databricks structured query matched the 2011 benchmark.');
-const { id } = await account(
-  'conversations',
-  { title: 'Monthly revenue trends · integration check' },
-  201,
-);
-await second('conversations/' + id + '/messages', undefined, 404);
-console.log('Conversation created. The other account cannot read it.');
-const ask = (question) => account('chat', { question, conversation_id: id });
-const monthly = await ask('Show monthly net revenue from January to November 2011.');
-assert.equal(monthly.status, 'success');
-assert.equal(monthly.analytics.rows.length, 11);
-console.log('Live agent returned eleven monthly rows.');
-const followup = await ask('What about 2010?');
-assert.equal(followup.analytics?.metric_id, 'net_revenue');
-assert.match(followup.analytics.start_date, /^2010/);
-console.log('Follow-up retained the metric and changed the year.');
-const history = await account('conversations/' + id + '/messages?limit=100');
-assert.ok(history.messages.length >= 4);
-assert.equal(history.messages.at(-1).response_payload?.analytics?.metric_id, 'net_revenue');
-console.log('Persisted chat and structured response verified.');
+async function login(username) {
+  const { data, response } = await request('Login ' + username, 'session', {
+    body: { username, password: passwordFor(username) },
+  });
+  assert.ok(data.user === username, 'Unexpected session owner');
+  const cookie = response.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(cookie, 'No session cookie');
+  return async (step, path, body, status) =>
+    (await request(step, 'v1/' + path, { body, cookie, status })).data;
+}
+
+function checkMonths(answer, year) {
+  assert.equal(answer.status, 'success');
+  assert.equal(answer.cache_hit, false);
+  const result = answer.analytics;
+  assert.equal(result.metric_id, 'net_revenue');
+  assert.equal(result.start_date, year + '-01-01');
+  assert.equal(result.end_date_exclusive, year + '-12-01');
+  assert.equal(result.rows.length, 11);
+  const amounts = new Map(result.rows.map((row) => [row.month, Number(row.net_revenue)]));
+  for (let i = 1; i <= 11; i++) {
+    const key = year + '-' + String(i).padStart(2, '0');
+    assert.equal(amounts.get(key), reference.periods[key].net_revenue, 'Revenue mismatch for ' + key);
+  }
+}
+
+async function check() {
+  const account = await login('user_a');
+  const second = await login('user_b');
+  const health = await account('Health', 'health');
+  assert.equal(health.status, 'healthy');
+  if (production) assert.equal(health.environment, 'production', 'Wrong deployment');
+  assert.equal((await account('Database schema', 'health/ready')).status, 'ready');
+  const metrics = await account('Catalog', 'analytics/metrics');
+  assert.ok(metrics.some((m) => m.metric_id === 'net_revenue'));
+  console.log('Both accounts signed in. Storage, health and ' + metrics.length + ' metrics available.');
+  if (values.ready) return;
+
+  const scalar = await account('Annual benchmark', 'analytics/query', {
+    metric: 'net_revenue',
+    start_date: '2011-01-01',
+    end_date_exclusive: '2012-01-01',
+  });
+  assert.equal(Number(scalar.value), 9020933.034);
+  const { id } = await account(
+    'Create chat',
+    'conversations',
+    { title: 'Monthly revenue trends · integration check' },
+    201,
+  );
+  const messages = 'conversations/' + id + '/messages';
+  const ask = (step, question) => account(step, 'chat', { question, conversation_id: id });
+  checkMonths(
+    await ask('Monthly 2011', 'Show monthly net revenue from January to November 2011.'),
+    2011,
+  );
+  checkMonths(await ask('Follow-up 2010', 'What about 2010?'), 2010);
+  const history = await account('Saved chat', messages + '?limit=100');
+  assert.equal(history.messages.length, 4);
+  checkMonths(history.messages.at(-1).response_payload, 2010);
+  await second('Other account', messages, undefined, 404);
+  console.log('Annual benchmark, 22 monthly values, saved follow-up and account isolation passed.');
+
+  // The two saved prompts use explicit plans. This filtered ranking requires model planning.
+  if (values.model) {
+    const ranking = await account('Model + ranking', 'chat', {
+      question: 'Which five products generated the highest net revenue in the United Kingdom in 2011?',
+    });
+    assert.equal(ranking.status, 'success');
+    assert.equal(ranking.cache_hit, false, 'Cached answer cannot verify model availability');
+    assert.equal(ranking.selected_agent, 'product');
+    assert.equal(ranking.analytics.metric_id, 'net_revenue');
+    assert.equal(ranking.analytics.rows.length, 5);
+    assert.ok(
+      ranking.planning_decision.plan.filters.some(
+        (f) =>
+          f.dimension === 'country' &&
+          ['eq', 'in'].includes(f.operator) &&
+          [f.value].flat().join() === 'United Kingdom',
+      ),
+      'Missing country filter',
+    );
+    console.log('Model-backed product ranking passed.');
+  }
+}
+
+console.log('Checking ' + origin);
+try {
+  await check();
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+} finally {
+  if (timings.length) console.table(timings);
+}
