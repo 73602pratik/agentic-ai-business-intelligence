@@ -3,13 +3,17 @@
 import os
 
 from decimal import Decimal
+from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi import HTTPException
 
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
+from app.api.V1.health import readiness_check
 from app.database.connection import get_engine
 
 
@@ -122,6 +126,32 @@ def test_postgresql_connection():
         ).scalar_one()
 
         assert result == 1
+
+
+def test_public_health_probes():
+    with httpx.Client(base_url=BASE_URL, timeout=10) as public:
+        for path, status in (("/health", "healthy"), ("/health/ready", "ready")):
+            response = public.get("/api/v1" + path)
+            assert response.status_code == 200
+            assert response.json()["status"] == status
+            assert response.headers["X-Request-ID"]
+            assert float(response.headers["X-Response-Time-MS"]) >= 0
+
+
+@pytest.mark.parametrize("failure", ["configuration", "schema"])
+def test_readiness_failure_is_generic(failure):
+    with patch("app.api.V1.health.get_engine") as engine:
+        if failure == "configuration":
+            engine.side_effect = ValueError("private configuration")
+        else:
+            connection = engine.return_value.connect.return_value.__enter__.return_value
+            connection.exec_driver_sql.side_effect = [None, SQLAlchemyError("private schema")]
+
+        with pytest.raises(HTTPException) as error:
+            readiness_check()
+
+    assert error.value.status_code == 503
+    assert error.value.detail == "Service unavailable"
 
 
 def test_invalid_chat_request(client):

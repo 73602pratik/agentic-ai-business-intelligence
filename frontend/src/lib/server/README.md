@@ -33,6 +33,7 @@ Every route below requires a session. The server sends only its selected `X-API-
 | Method | Path | Use |
 | --- | --- | --- |
 | GET | `/api/v1/health` | Check FastAPI status. |
+| GET | `/api/v1/health/ready` | Verify PostgreSQL connectivity and the migrated chat schema. |
 | GET | `/api/v1/analytics/metrics` | List approved metrics. |
 | POST | `/api/v1/analytics/query` | Submit a metric, start date and exclusive end date. |
 | POST | `/api/v1/conversations` | Create a thread before the first question. |

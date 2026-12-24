@@ -4,7 +4,7 @@ import { failure, forbidden, isSameOrigin, readBody } from '@/lib/server/http';
 import { session, setSession } from '@/lib/server/session';
 
 const conversation = /^conversations\/[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}(?:\/messages)?$/i;
-const reads = new Set(['health', 'analytics/metrics', 'conversations']);
+const reads = new Set(['health', 'health/ready', 'analytics/metrics', 'conversations']);
 const writes = new Set(['chat', 'conversations', 'analytics/query']);
 type Context = { params: Promise<{ path: string[] }> };
 

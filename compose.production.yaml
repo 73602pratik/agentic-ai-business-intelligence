@@ -54,12 +54,12 @@ services:
         - CMD
         - python
         - -c
-        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=7)
       interval: 10s
       # A cold Docker Desktop VM may need time to load the analytics libraries.
       # A successful probe releases the frontend immediately.
       start_period: 3m
-      timeout: 5s
+      timeout: 9s
       retries: 6
 
   frontend:

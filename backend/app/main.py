@@ -100,9 +100,10 @@ async def request_middleware(
 
     logger.info(
         "HTTP request completed | request_id=%s | method=%s | "
-        "status=%s | duration_ms=%.2f",
+        "route=%s | status=%s | duration_ms=%.2f",
         request_id,
         request.method,
+        getattr(request.scope.get("route"), "path", "unmatched"),
         response.status_code,
         duration_ms,
     )

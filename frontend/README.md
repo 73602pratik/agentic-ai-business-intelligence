@@ -55,14 +55,23 @@ npm run build
 npm run test:e2e
 ```
 
-The browser tests use installed Google Chrome on Windows. Other platforms default to Playwright Chromium, installed with `npx playwright install chromium`. The tests start or reuse a production frontend on port 3000.
+The browser tests use installed Google Chrome on Windows. Other platforms default to Playwright Chromium, installed with `npx playwright install chromium`. By default the tests start or reuse a workstation build on port 3000. Set `BI_TARGET=production` for the running private Docker deployment. Both test commands then read the root `.env.production` and use its loopback port. Playwright will not start a fallback server.
 
-The following opt-in checks require the full stack running. The first creates a test conversation under `user_a`, verifies that `user_b` cannot read it, checks an analytical benchmark and sends two questions. It uses Databricks SQL and model resources, which may incur usage charges. The browser check reopens that conversation, inspects the available metrics and signs out in an isolated browser.
+With the full stack running, check sign-in, API health, PostgreSQL and the catalog without querying Databricks. The second command also tests the live sign-in and sign-out controls in a browser.
 
 ```bash
-npm run check:live
-BI_LIVE_BROWSER=1 npm run test:e2e
+BI_TARGET=production npm run check:live -- --ready
+BI_TARGET=production BI_LIVE_BROWSER=ready npm run test:e2e
 ```
+
+To test real data, run the following commands for the same deployment. Omit `BI_TARGET=production` on both commands for local development. The HTTP check creates a saved conversation, verifies the 2011 annual benchmark, checks each monthly result from January through November in 2011 and 2010, and confirms that the other account cannot read the saved exchange. The optional `--model` flag adds a separate UK product ranking to exercise model planning. These queries can incur charges. The browser test reopens the saved chart and checks a table value.
+
+```bash
+BI_TARGET=production npm run check:live -- --model
+BI_TARGET=production BI_LIVE_BROWSER=1 npm run test:e2e
+```
+
+The timing table shows the full HTTP round trip, FastAPI processing and the warehouse portion of chat queries, in milliseconds. The durations overlap. A dash indicates an unavailable measurement. The expected 404 for the other account confirms isolation. A failed step exits with a nonzero status.
 
 ## Demo data
 

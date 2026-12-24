@@ -38,14 +38,16 @@ Continue with [local development](../README.md#local-development) to launch both
 - `DATABRICKS_SERVER_HOSTNAME` is the workspace hostname without a protocol or path.
 - `DATABRICKS_HTTP_PATH` is the SQL warehouse HTTP path. The identity needs warehouse access and read access to the five tables in the [catalog](app/semantic/catalog.yaml) under `workspace.retail_gold`.
 - `LLM_DATABRICKS_ENDPOINT` is the model endpoint identifier used through the workspace gateway. Grant the identity permission to query it.
-- For local CLI authentication, use `cli` for both `DATABRICKS_AUTH_TYPE` and `LLM_DATABRICKS_AUTH`. Set `LLM_DATABRICKS_PROFILE` to your signed-in profile. The example uses `retail-bi`.
+- For local CLI authentication, use `cli` for both `DATABRICKS_AUTH_TYPE` and `LLM_DATABRICKS_AUTH`. Set `LLM_DATABRICKS_PROFILE` to your signed-in profile. If the example profile expires, run `databricks auth login --profile retail-bi` in Git Bash and finish the browser sign-in.
 - For a token, set both authentication modes to `pat` and supply `DATABRICKS_TOKEN`. The [production Compose stack](../README.md#private-deployment) sets the two modes automatically.
 
 The raw dataset is not bundled with the API. The warehouse tables must already exist. The [frontend demo](../README.md#demo) runs independently of Databricks.
 
 ## API and tests
 
-Use [OpenAPI docs](http://127.0.0.1:8000/docs) when running locally. `GET /api/v1/health` is a liveness check. The metric catalog, structured query, conversation and chat endpoints require `X-API-Key`. The [frontend proxy](../frontend/src/lib/server/README.md) handles this header for browser requests.
+Use [OpenAPI docs](http://127.0.0.1:8000/docs) when running locally. The metric catalog, structured query, conversation and chat endpoints require `X-API-Key`. The [frontend proxy](../frontend/src/lib/server/README.md) handles this header for browser requests.
+
+The direct API offers two probes without an account key. `GET /api/v1/health` checks the process. `GET /api/v1/health/ready` also checks PostgreSQL and the columns used for conversation ownership and saved responses. It returns HTTP 503 if the database or schema is unavailable. Neither probe calls Databricks. Match `X-Request-ID` to the backend timing log to see the route template, status and duration.
 
 From `backend/`, run the default tests without external queries.
 
