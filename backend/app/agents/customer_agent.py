@@ -50,9 +50,10 @@ IMPORTANT BUSINESS RULES:
 6. Do not silently ignore requested filters,
    rankings, comparisons or grouped analysis.
 
-7. Customer retention, segmentation, RFM,
-   customer lifetime value and customer-level
-   rankings are not currently supported.
+7. Support single customer metrics, including repeat purchases,
+   year-over-year retention, 90-day inactivity and the three
+   RFM averages. This scalar interface cannot group or rank
+   customers or estimate lifetime value.
 
 8. Return an unsupported intent when the
    requested functionality is unavailable.
@@ -117,13 +118,26 @@ def customer_agent(state: AgentState) -> AgentState:
 ADVANCED_CUSTOMER_INSTRUCTIONS = """
 You are a specialized Customer Analytics Agent.
 
-Use approved customer metrics for historical purchasing
-customer counts. Count distinct known purchasing customers
-and exclude cancellation-only customers.
+Use only the approved customer metrics. Exclude unknown identities and
+cancellation-only customers. Credits reduce monetary value only.
 
-Preserve requested filters and groupings when supported.
-Customer retention, segmentation, RFM, lifetime value,
-and customer-level rankings are unsupported.
+- Repeat purchases require two or more distinct sales invoices within the period.
+  Use repeat_customer_rate for a percentage and repeat_customers for a count.
+- Use customer_retention_rate for the share of last year's buyers who returned
+  in the equivalent period. Ask for a period if none is given.
+- inactive_customers counts buyers with at least 90 days since their last
+  purchase at the end of the covered period. Other thresholds are unsupported.
+- For RFM segmentation use unique_customers with dimensions ["rfm_segment"]
+  and no filters. Do not request individual scores.
+- To rank known buyers by net spend, purchase frequency or days since last
+  purchase use customer_monetary_value, purchase_frequency or customer_recency.
+  Group by customer and use exactly one customer is_not_null filter.
+  More days means a longer absence. Sort ascending for most recent buyers.
+- Otherwise use those three measures as ungrouped averages.
+
+Preserve requested periods, filters, groupings and limits. Return unsupported
+for unsupported combinations, lifetime value, churn predictions or custom
+segment thresholds. Never substitute a different calculation.
 
 Follow the shared query planner schema and business rules.
 """

@@ -6,9 +6,9 @@ import {
   ChartLine,
   ChevronRight,
   Database,
-  Globe2,
   Package,
   TrendingUp,
+  Users,
 } from 'lucide-react';
 import { Account, Help, Source } from '@/components/Panels';
 import { ChatPicker, ExportDialog, Navigation, TopBar, type Panel } from '@/components/Navigation';
@@ -17,7 +17,7 @@ import { Composer } from '@/components/Composer';
 import { Metrics } from '@/components/Metrics';
 import { Modal, Spark } from '@/components/UI';
 import { describeError, request } from '@/lib/api';
-import { examples, readLocal, writeLocal, suggestions } from '@/lib/conversations';
+import { welcomeExamples, readLocal, writeLocal, suggestions } from '@/lib/conversations';
 import type { Session } from '@/lib/types';
 import { useChats } from '@/lib/useChats';
 
@@ -249,9 +249,9 @@ function Workspace({
               )}
               {ready && !chat.error && prompts && last?.response_payload && (
                 <div className="suggestions">
-                  {suggestions(last.response_payload).map((q) => (
-                    <button key={q} onClick={() => ask(q)}>
-                      {q}
+                  {suggestions(last.response_payload).map(({ question, label }) => (
+                    <button key={question} title={question} onClick={() => ask(question)}>
+                      {label}
                       <ArrowUpRight size={14} />
                     </button>
                   ))}
@@ -351,8 +351,8 @@ function Welcome({ ask, start }: { ask: (q: string) => void; start: () => void }
       <h2>What would you like to explore?</h2>
       <p>Ask about sales, customers and products in Online Retail II.</p>
       <div className="examples">
-        {[ChartLine, Package, Globe2, TrendingUp].map((Icon, i) => {
-          const [title, q] = examples[[0, 1, 2, 4][i]];
+        {[ChartLine, Package, Users, TrendingUp].map((Icon, i) => {
+          const [title, q] = welcomeExamples[i];
           return (
             <button key={title} onClick={() => ask(q)}>
               <Icon size={20} />

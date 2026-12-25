@@ -22,6 +22,7 @@ db.read_parquet(str(source)).create_view("raw")
 db.execute("""
     CREATE TEMP TABLE sales AS
     SELECT strftime(invoice_date, '%Y-%m') AS m, invoice_no, customer_id,
+           CAST(invoice_date AS DATE) AS transaction_date,
            trim(country) AS country, trim(stock_code) AS product,
            trim(description) AS label, quantity,
            quantity * CAST(unit_price AS DECIMAL(16,4)) AS revenue
@@ -83,6 +84,83 @@ for year in (2010, 2011):
             """),
         }
 
+
+def customer_summary(first, last, key):
+    # Only sales establish membership, recency and invoice frequency. Net
+    # spend includes credits from those buyers within the same window.
+    db.execute("""
+        CREATE OR REPLACE TEMP TABLE buyers AS
+        SELECT customer_id,
+               least(last_day(CAST(? AS DATE)), DATE '2011-12-09')
+                   - max(transaction_date) FILTER (quantity > 0) AS recency,
+               count(DISTINCT invoice_no) FILTER (quantity > 0) AS frequency,
+               sum(revenue) AS monetary
+        FROM sales
+        WHERE customer_id IS NOT NULL AND m BETWEEN ? AND ?
+        GROUP BY customer_id
+        HAVING count(*) FILTER (quantity > 0) > 0
+    """, [last + "-01", first, last])
+    summary = query("""
+        SELECT count(*) AS buyers, countif(frequency >= 2) AS repeat_customers,
+               countif(recency >= 90) AS inactive_customers,
+               avg(recency) AS customer_recency, avg(frequency) AS purchase_frequency,
+               avg(monetary) AS customer_monetary_value
+        FROM buyers
+    """)[0]
+    summary["segments"] = dict(db.execute("""
+        SELECT CASE WHEN recency >= 90 THEN 'Inactive'
+                    WHEN frequency >= 2 AND monetary >= 1000 THEN 'High value'
+                    WHEN frequency >= 2 THEN 'Repeat'
+                    ELSE 'One-time' END AS segment, count(*)
+        FROM buyers GROUP BY 1 ORDER BY 1
+    """).fetchall())
+    assert summary["buyers"] == periods[key]["unique_customers"] == sum(summary["segments"].values())
+
+    # A missing prior cohort is different from a measured zero retention rate.
+    # Match the same calendar days in the prior year, including the partial
+    # final month. Do not count new buyers from 10–31 December 2010.
+    prior_first = str(int(first[:4]) - 1) + first[4:]
+    prior, retained = (0, 0)
+    if prior_first >= "2009-12":
+        prior, retained = db.execute("""
+            SELECT count(DISTINCT s.customer_id), count(DISTINCT b.customer_id)
+            FROM sales s LEFT JOIN buyers b USING (customer_id)
+            WHERE s.quantity > 0 AND s.m >= ?
+              AND s.transaction_date <=
+                  least(last_day(CAST(? AS DATE)), DATE '2011-12-09') - INTERVAL 1 YEAR
+        """, [prior_first, last + "-01"]).fetchone()
+    summary.update(prior_customers=prior, retained_customers=retained)
+
+    if key in groups:
+        # Keep independent top values. No buyer identifiers or linked profiles
+        # are needed to demonstrate the distribution of the leading ranks.
+        summary["rankings"] = query("""
+            SELECT max(recency, 10) AS customer_recency,
+                   max(frequency, 10) AS purchase_frequency,
+                   max(monetary, 10) AS customer_monetary_value
+            FROM buyers
+        """)[0]
+    return summary
+
+
+customers = {}
+for key in periods:
+    if ":" in key:
+        first, last = key.split(":")
+    elif "-Q" in key and not key.startswith("2009"):
+        year, quarter = key.split("-Q")
+        first = f"{year}-{int(quarter) * 3 - 2:02}"
+        last = f"{year}-{int(quarter) * 3:02}"
+    elif len(key) == 7 and "-Q" not in key:
+        first = last = key
+    else:
+        continue
+    customers[f"{first}:{last}"] = customer_summary(first, last, key)
+
+annual = customers["2011-01:2011-12"]
+assert (annual["buyers"], annual["repeat_customers"]) == (4219, 2717)
+assert (annual["prior_customers"], annual["retained_customers"]) == (4199, 2642)
+
 output.parent.mkdir(exist_ok=True, parents=True)
-output.write_text(json.dumps({"periods": periods, "groups": groups}, default=float,
-                             separators=(",", ":")) + "\n", encoding="utf-8")
+sample = {"periods": periods, "groups": groups, "customers": customers}
+output.write_text(json.dumps(sample, default=float, separators=(",", ":")) + "\n", encoding="utf-8")

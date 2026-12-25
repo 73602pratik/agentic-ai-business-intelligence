@@ -1,5 +1,8 @@
 import type { AnalyticsResponse, MetricInfo, MetricResult } from '../types';
+import { customerMetrics, profileResult } from './customers';
 import dataset from './aggregates.json';
+
+export { customerMetrics };
 
 type Aggregate = (typeof dataset.periods)['2010'];
 type Breakdown = (typeof dataset.groups)['2010-01:2010-12'];
@@ -100,7 +103,8 @@ export const sampleMetrics: MetricInfo[] = Object.entries(definitions)
     description,
     unit,
     domain: metric_id === 'unique_customers' ? 'customer' : 'sales',
-  }));
+  }))
+  .concat(Object.values(customerMetrics));
 
 export const monthKey = (year: number, month: number) => `${year}-${String(month).padStart(2, '0')}`;
 export const nextMonth = (key: string) =>
@@ -108,6 +112,29 @@ export const nextMonth = (key: string) =>
 
 export function monthlyRevenue(year: 2010 | 2011): number[] {
   return Array.from({ length: 12 }, (_, i) => periods[monthKey(year, i + 1)].net_revenue);
+}
+
+function samplePeriod(first: string, last: string) {
+  return {
+    start_date: first + '-01',
+    end_date_exclusive: nextMonth(last),
+    source_start_date: '2009-12-01',
+    source_end_date: '2011-12-09',
+    coverage_warning:
+      last === '2011-12'
+        ? 'December 2011 includes only 1–9 December. Full-period comparisons may be misleading.'
+        : null,
+  };
+}
+
+export function customerResult(
+  metric: string,
+  first: string,
+  last: string,
+  dimensions: string[] = [],
+  limit?: number,
+) {
+  return profileResult(metric, first + ':' + last, samplePeriod(first, last), dimensions, limit);
 }
 
 const labels: Record<string, string> = {
@@ -128,8 +155,7 @@ export function metadata(
   limit?: number,
 ): MetricResult {
   const { name, description, unit, expression } = definitions[metric];
-  const start = first + '-01';
-  const end = nextMonth(last);
+  const period = samplePeriod(first, last);
   const isRank = dimensions.includes('country') || dimensions.includes('product');
   const join = dimensions.includes('product')
     ? 'dim_product p ON f.product_key = p.product_key'
@@ -144,8 +170,8 @@ export function metadata(
     '  COUNT(*) AS matched_records',
     'FROM workspace.retail_gold.fact_sales f',
     dimensions.length && `JOIN workspace.retail_gold.${join}`,
-    `WHERE f.transaction_date >= DATE '${start}'`,
-    `  AND f.transaction_date < DATE '${end}'`,
+    `WHERE f.transaction_date >= DATE '${period.start_date}'`,
+    `  AND f.transaction_date < DATE '${period.end_date_exclusive}'`,
     dimensions.length && `GROUP BY ${dimensions.map((d) => labels[d]).join(', ')}`,
     dimensions.length && `ORDER BY ${isRank ? metric + ' DESC, ' : ''}${dimensions.join(', ')}`,
     limit && `LIMIT ${limit}`,
@@ -159,14 +185,7 @@ export function metadata(
     description,
     unit,
     sql,
-    start_date: start,
-    end_date_exclusive: end,
-    source_start_date: '2009-12-01',
-    source_end_date: '2011-12-09',
-    coverage_warning:
-      last === '2011-12'
-        ? 'December 2011 includes only 1–9 December. Full-period comparisons may be misleading.'
-        : null,
+    ...period,
   };
 }
 
@@ -176,11 +195,22 @@ export function sampleMetric(
   month?: number,
 ): AnalyticsResponse {
   const aggregate = periods[month === undefined ? String(year) : monthKey(year, month)];
+  const first = monthKey(year, month ?? 1);
+  const last = monthKey(year, month ?? 12);
+  if (Object.hasOwn(customerMetrics, metricId)) {
+    const result = customerResult(metricId, first, last);
+    if (result)
+      return {
+        ...result,
+        value: result.rows[0][metricId],
+        matched_records: Number(result.rows[0].matched_records),
+      };
+  }
   if (!Object.hasOwn(definitions, metricId) || !aggregate || (year === 2009 && month !== 12)) {
     throw new RangeError('Metric or period unavailable for this sample.');
   }
   return {
-    ...metadata(metricId, monthKey(year, month ?? 1), monthKey(year, month ?? 12)),
+    ...metadata(metricId, first, last),
     value: definitions[metricId].value(aggregate),
     matched_records: aggregate.matched_records,
   };

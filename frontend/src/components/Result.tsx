@@ -20,6 +20,53 @@ import { Chart, type ChartType } from './Chart';
 import { Modal, CopyButton } from './UI';
 
 type Props = { data: Data; forecast?: Forecast | null };
+
+function chartTitle(data: Data, forecast?: Forecast | null) {
+  const metric = humanize(data.metric_name.toLowerCase());
+  if (forecast) return metric + ' forecast';
+  if (data.dimensions[0] === 'month') return 'Monthly ' + metric.toLowerCase();
+  if (data.dimensions[0] === 'rfm_segment') return 'Customers by RFM segment';
+  if (data.dimensions[0] === 'customer' && data.metric_id === 'customer_monetary_value')
+    return 'Net revenue by customer';
+  if (!data.dimensions.length) return metric;
+  return metric + ' by ' + data.dimensions.join(' and ').replaceAll('_', ' ');
+}
+
+// Each buyer belongs to one segment. Label every bar so the counts and
+// proportions are still readable on narrow screens and without hovering.
+function CustomerSegments({ data }: { data: Data }) {
+  const total = data.rows.reduce((sum, row) => sum + Number(row.unique_customers), 0);
+  return (
+    <>
+      <dl className="grid gap-4 text-sm tabular-nums" aria-label="Customers by RFM segment">
+        {data.rows.map(({ rfm_segment, unique_customers }) => {
+          const share = (100 * Number(unique_customers)) / total;
+          return (
+            <div key={rfm_segment} className="grid grid-cols-[1fr_auto] items-center gap-y-1">
+              <dt>{rfm_segment}</dt>
+              <dd>
+                <strong className="font-semibold">{formatValue(unique_customers, '')}</strong>
+                <span className="ml-2 inline-block min-w-16 text-right text-slate-500">
+                  {share.toFixed(2)}%
+                </span>
+              </dd>
+              <dd className="col-span-2 h-2.5 overflow-hidden rounded-sm bg-blue-50" aria-hidden>
+                <div className="h-full rounded-sm bg-[var(--blue)]" style={{ width: `${share}%` }} />
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+      <details className="fine mt-4">
+        <summary className="font-medium">
+          How recency, frequency and monetary value define each group
+        </summary>
+        <p className="mt-1">{data.description}</p>
+      </details>
+    </>
+  );
+}
+
 function Table({ data, forecast }: Props) {
   const { columns, rows }: { columns: string[]; rows: Row[] } = tableData(data, forecast);
   const [order, setOrder] = useState({ col: '', direction: 1 });
@@ -130,24 +177,22 @@ function ForecastDetails({ forecast: f }: { forecast: Forecast }) {
 
 export function Result({ data, forecast }: Props) {
   const [expanded, expand] = useState(false);
-  const canPlot = data.dimensions.length > 0 && data.rows.length > 1;
+  const segments = data.dimensions[0] === 'rfm_segment' && !data.has_more_rows;
+  const canPlot = segments || (data.dimensions.length > 0 && data.rows.length > 1);
   const scalar = !data.dimensions.length && data.rows.length === 1;
   const [tab, setTab] = useState(canPlot ? 'Chart' : scalar ? 'Value' : 'Table');
   const temporal = ['month', 'date', 'year', 'quarter'].includes(data.dimensions[0]);
   const [type, setType] = useState<ChartType>(temporal ? 'line' : 'bar');
   const tabs = [
-    { name: scalar ? 'Value' : 'Chart', icon: ChartLine, show: scalar || canPlot },
+    {
+      name: scalar ? 'Value' : 'Chart',
+      icon: temporal ? ChartLine : ChartColumn,
+      show: scalar || canPlot,
+    },
     { name: 'Table', icon: Table2, show: true },
     { name: 'SQL', icon: CodeXml, show: !!data.sql },
   ];
-  const metric = humanize(data.metric_name.toLowerCase());
-  const title = forecast
-    ? metric + ' forecast'
-    : data.dimensions[0] === 'month'
-      ? 'Monthly ' + metric.toLowerCase()
-      : data.dimensions.length
-        ? metric + ' by ' + data.dimensions.join(' and ').replaceAll('_', ' ')
-        : metric;
+  const title = chartTitle(data, forecast);
   const content = (large = false) => (
     <div className="result-card">
       <div className="result-tools">
@@ -192,9 +237,9 @@ export function Result({ data, forecast }: Props) {
           <div className="chart-title">
             <div>
               <span className="font-semibold">{title}</span>{' '}
-              <span className="chart-unit">({data.unit})</span>
+              {!segments && <span className="chart-unit">({data.unit})</span>}
             </div>
-            {!forecast && (
+            {!forecast && !segments && (
               <label className="chart-select">
                 {type === 'line' ? <ChartLine size={15} /> : <ChartColumn size={15} />}
                 {type === 'line' ? 'Line' : 'Bar'}
@@ -211,13 +256,17 @@ export function Result({ data, forecast }: Props) {
             )}
             {forecast && <div className="text-xs font-medium text-[#8450d0]">┄ Forecast</div>}
           </div>
-          <Chart data={data} forecast={forecast} type={type} large={large} />
+          {segments ? (
+            <CustomerSegments data={data} />
+          ) : (
+            <Chart data={data} forecast={forecast} type={type} large={large} />
+          )}
         </div>
       )}
       {tab === 'Table' && <Table data={data} forecast={forecast} />}
       {tab === 'Value' && (
         <div className="p-6">
-          <div className="fine">{metric}</div>
+          <div className="fine">{title}</div>
           <p className="my-2 text-3xl font-semibold">
             {formatValue(data.rows[0][data.metric_id], data.unit)}
           </p>

@@ -21,6 +21,9 @@ test('sign in, inspect live workspace and sign out', async ({ page }) => {
   }
   await btn('Metric explorer').click();
   await expect(btn('Run query')).toBeVisible();
+  const metric = page.getByRole('dialog').getByRole('combobox', { name: 'Metric' });
+  await metric.selectOption('customer_retention_rate');
+  await expect(metric).toHaveValue('customer_retention_rate');
   await btn('Close').click();
   await btn('Live account').click();
   await btn('Sign out').click();

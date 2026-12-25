@@ -59,3 +59,41 @@ test('mobile layout keeps chat, navigation and results reachable', async ({ page
   await expect(page.getByText('Outside the available data')).toBeVisible();
   await expect(page.getByLabel('Ask a question')).toBeInViewport();
 });
+
+test('customer segments, retention follow-up and customer metrics stay consistent', async ({
+  page,
+}, testInfo) => {
+  await page.goto('/');
+  await expect(page.locator('.plot svg.recharts-surface')).toBeVisible({ timeout: 15000 });
+  await page.getByRole('button', { name: 'New chat' }).click();
+  await page
+    .getByRole('main')
+    .getByRole('button', { name: /Customer segments/ })
+    .click();
+  const chart = page.locator('dl[aria-label="Customers by RFM segment"]');
+  for (const segment of ['High value', 'Inactive', 'One-time', 'Repeat'])
+    await expect(chart.getByText(segment, { exact: true })).toBeVisible();
+  await expect(chart.getByText(/^\d+(?:\.\d+)?%$/)).toHaveCount(4);
+  await page.screenshot({ path: testInfo.outputPath('customers.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(chart).toBeVisible();
+  expect(await chart.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('customers-mobile.png') });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await expect(page.getByRole('columnheader', { name: 'RFM segment' })).toBeVisible();
+  await page.getByRole('button', { name: 'Retention · Jan–Nov 2011' }).click();
+  await expect(page.locator('.assistant').last().locator('.result-card')).toContainText(/\d+\.\d+%/);
+
+  await page.getByRole('button', { name: 'Metric explorer' }).click();
+  const explorer = page.getByRole('dialog');
+  const metric = explorer.getByRole('combobox', { name: 'Metric' });
+  await metric.selectOption('purchase_frequency');
+  await expect(explorer).toContainText(/\d+\.\d+ orders per customer/);
+  await metric.selectOption('customer_recency');
+  await expect(explorer).toContainText(/\d+\.\d+ days/);
+  await metric.selectOption('customer_retention_rate');
+  await expect(explorer).toContainText('buyers in the prior period');
+  await explorer.getByRole('combobox', { name: 'Year' }).selectOption('2010');
+  await expect(explorer).toContainText('No data');
+});

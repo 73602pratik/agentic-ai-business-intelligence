@@ -1,8 +1,9 @@
 
 """Business semantic catalog loading and retrieval."""
 import re
+from calendar import monthrange
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 
 from app.schemas.query_plan import (
@@ -20,6 +21,34 @@ from pydantic import BaseModel, ConfigDict
 
 
 CATALOG_PATH = Path(__file__).with_name("catalog.yaml")
+
+PROFILE_METRICS = frozenset({"customer_recency", "purchase_frequency", "customer_monetary_value"})
+CUSTOMER_METRICS = PROFILE_METRICS | {
+    "repeat_customers", "repeat_customer_rate", "customer_retention_rate", "inactive_customers",
+}
+
+
+def uses_buyer_profiles(plan: QueryPlan) -> bool:
+    return plan.metric in CUSTOMER_METRICS or "rfm_segment" in plan.dimensions
+
+
+def retention_window(plan: QueryPlan) -> tuple[date, date] | None:
+    """Find the same covered dates one year earlier, preserving exclusive ends."""
+    coverage = load_catalog().business.source_coverage
+    first = date.fromisoformat(coverage.start_date)
+    last = date.fromisoformat(coverage.end_date)
+    if plan.start_date <= first or plan.start_date > last:
+        return None
+
+    def prior_year(day: date) -> date:
+        days = monthrange(day.year - 1, day.month)[1]
+        return day.replace(year=day.year - 1, day=min(day.day, days))
+
+    start = prior_year(plan.start_date)
+    end = prior_year(min(plan.end_date_exclusive, last + timedelta(days=1)))
+    if not first <= start < end <= plan.start_date:
+        return None
+    return start, end
 
 
 class TableDefinition(BaseModel):
@@ -393,6 +422,22 @@ def validate_query_plan(plan: QueryPlan) -> QueryPlan:
         raise SemanticValidationError(
             f"Metric '{plan.metric}' is not approved."
         )
+
+    if "rfm_segment" in plan.dimensions:
+        if plan.metric != "unique_customers" or plan.dimensions != ["rfm_segment"] or plan.filters:
+            raise SemanticValidationError(
+                "RFM segments require unfiltered unique customers grouped only by segment."
+            )
+
+    if plan.metric in CUSTOMER_METRICS and (plan.dimensions or plan.filters):
+        if not (
+            plan.metric in PROFILE_METRICS
+            and plan.dimensions == ["customer"]
+            and plan.filters == [QueryFilter(dimension="customer", operator="is_not_null")]
+        ):
+            raise SemanticValidationError(
+                "Unsupported grouping or filter for a customer profile metric."
+            )
 
     # ======================================
     # 2. VALIDATE GROUPING DIMENSIONS

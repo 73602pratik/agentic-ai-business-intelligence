@@ -265,6 +265,9 @@ def format_metric_value(
 
         return f"{number:,.2f}%"
 
+    if unit in {"days", "orders/customer"}:
+        return f"{number:,.2f} {unit}"
+
     if unit.lower() in {
         "orders",
         "customers",
@@ -384,16 +387,30 @@ def format_advanced_answer(
             result.unit,
         )
 
-        answer = (
-            f"{result.metric_name} for the period "
-            f"{period} was {formatted_value}."
-        )
+        if result.metric_id == "customer_retention_rate":
+            cohort = result.rows[0]["matched_records"]
+            answer = (
+                f"{formatted_value} of the {cohort:,} known buyers from the same period "
+                f"one year earlier purchased again during {period}."
+            )
+        elif result.metric_id == "repeat_customer_rate":
+            buyers = result.rows[0]["matched_records"]
+            answer = (
+                f"{formatted_value} of the {buyers:,} known buyers made at least two "
+                f"purchases during {period}."
+            )
+        else:
+            answer = (
+                f"{result.metric_name} for the period "
+                f"{period} was {formatted_value}."
+            )
 
     # Grouped analytical results
     else:
 
         dimension_names = ", ".join(
-            result.dimensions
+            "RFM segment" if dim == "rfm_segment" else dim.replace("_", " ")
+            for dim in result.dimensions
         )
 
         answer = (

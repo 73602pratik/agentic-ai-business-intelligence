@@ -71,6 +71,8 @@ BI_TARGET=production npm run check:live -- --model
 BI_TARGET=production BI_LIVE_BROWSER=1 npm run test:e2e
 ```
 
+For Phase 24, run `npm run check:live -- --customers` against the local stack. This includes the standard live queries and saved conversation, then compares the repeat rate, January–November retention, RFM counts and top five customer values with the local aggregates. These checks can incur Databricks charges. Use `--ready` alone to check authentication, storage and the expanded catalog without starting the warehouse. The local checks and browser tests respect `PORT` when an alternate Next.js server is running.
+
 The timing table shows the full HTTP round trip, FastAPI processing and the warehouse portion of chat queries, in milliseconds. The durations overlap. A dash indicates an unavailable measurement. The expected 404 for the other account confirms isolation. A failed step exits with a nonzero status.
 
 ## Demo data
@@ -78,5 +80,7 @@ The timing table shows the full HTTP round trip, FastAPI processing and the ware
 Aggregated from [Online Retail II](https://doi.org/10.24432/C5CG6D), Daqing Chen, UCI Machine Learning Repository, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Coverage runs from 1 December 2009 through 9 December 2011. December 2011 is partial. The example chart compares complete months only. No raw invoice or customer records ship with the UI.
 
 The demo handles a limited set of questions using deterministic rules. It shows equivalent SQL for inspection. Forecasts use local validation and test periods. Demo messages and bookmarks remain in browser storage. Live chat history is retrieved from FastAPI. Live failures surface explicitly and never substitute demo values.
+
+The [customer metrics](../README.md#customer-analytics) cover individual months, calendar quarters, full years and January–November of 2010 and 2011, plus December 2009. Rankings use the ten largest values for each measure independently, for full years and January–November. No buyer identifier links ranks across measures. Customer metrics use distinct buyers from each period, so adding monthly counts will overstate the annual total when buyers return.
 
 To reproduce the aggregates with Python and DuckDB available, run `python scripts/aggregate_sample.py` from here. It reads the existing local Parquet file, reconciles overlapping sheets, checks both annual benchmark amounts and replaces only `src/lib/sample/aggregates.json`.

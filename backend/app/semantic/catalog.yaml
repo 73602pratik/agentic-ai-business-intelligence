@@ -146,6 +146,18 @@ dimensions:
       - is_null
       - is_not_null
 
+  rfm_segment:
+    expression: >
+      CASE
+        WHEN buyers.recency >= 90 THEN 'Inactive'
+        WHEN buyers.frequency >= 2 AND buyers.monetary >= 1000 THEN 'High value'
+        WHEN buyers.frequency >= 2 THEN 'Repeat'
+        ELSE 'One-time'
+      END
+    table: f
+    value_type: string
+    allowed_operators: []
+
   year:
     expression: d.year
     table: d
@@ -291,6 +303,66 @@ metrics:
       - total customers
       - unique buyers
 
+  repeat_customers:
+    name: Repeat Customers
+    domain: customer
+    description: Known buyers with at least two distinct sales invoices in the period.
+    expression: COUNT(CASE WHEN buyers.frequency >= 2 THEN 1 END)
+    unit: customers
+    aliases: [repeat buyers, returning buyers within period]
+
+  repeat_customer_rate:
+    name: Repeat Customer Rate
+    domain: customer
+    description: Percentage of known buyers with at least two distinct sales invoices in the period.
+    expression: 100.0 * COUNT(CASE WHEN buyers.frequency >= 2 THEN 1 END) / NULLIF(COUNT(*), 0)
+    unit: percent
+    aliases: [repeat purchase rate, repeat buyer rate]
+
+  customer_retention_rate:
+    name: Customer Retention Rate
+    domain: customer
+    description: >
+      Percentage of known buyers from the same period one year earlier who bought again
+      in the requested period. Requires a fully covered, non-overlapping prior period.
+    expression: 100.0 * AVG(buyers.retained)
+    unit: percent
+    aliases: [retention rate, year-over-year customer retention]
+
+  inactive_customers:
+    name: Inactive Customers
+    domain: customer
+    description: >
+      Known buyers in the period whose last purchase was at least 90 days before
+      the last covered day of the period.
+    expression: COUNT(CASE WHEN buyers.recency >= 90 THEN 1 END)
+    unit: customers
+    aliases: [inactive buyers, inactive customer count]
+
+  customer_recency:
+    name: Customer Recency
+    domain: customer
+    description: Average days since each known buyer's last purchase as of the last covered day in the period.
+    expression: AVG(buyers.recency)
+    unit: days
+    aliases: [average customer recency, average days since last purchase]
+
+  purchase_frequency:
+    name: Purchase Frequency
+    domain: customer
+    description: Average number of distinct sales invoices per known buyer in the period.
+    expression: AVG(buyers.frequency)
+    unit: orders/customer
+    aliases: [average purchase frequency, orders per customer]
+
+  customer_monetary_value:
+    name: Customer Monetary Value
+    domain: customer
+    description: Average net revenue per known buyer in the period, including cancellation credits.
+    expression: AVG(buyers.monetary)
+    unit: GBP
+    aliases: [average customer monetary value, net revenue per customer]
+
   units_sold:
     name: Units Sold
     domain: sales
@@ -388,6 +460,14 @@ business_rules:
 
   - Historical customer inactivity must use an
     explicit reference date or dataset end date.
+
+  - Customer profile metrics are period totals or averages without filters or dimensions.
+    Only customer_recency, purchase_frequency and customer_monetary_value also support
+    grouping by customer with a single customer is_not_null filter.
+
+  - RFM segmentation uses unique_customers grouped only by rfm_segment without filters.
+    Classify inactive buyers first, then recent repeat buyers worth at least GBP 1000,
+    other recent repeat buyers and recent one-time buyers.
 
   - December 2011 contains incomplete monthly data.
 
