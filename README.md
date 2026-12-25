@@ -6,6 +6,20 @@ Ask questions about retail sales, products and customers. Inspect the result as 
 
 **Try it** — Ask “Show monthly net revenue from January to November 2011.” Then ask “What about 2010?” Each result should cover the same eleven months. The Online Retail II dataset ends on 9 December 2011, so December is incomplete.
 
+## Customer analytics
+
+Choose **New chat → Customer segments** to explore recency, frequency and monetary value (RFM). The **Metric explorer** also offers seven customer measures alongside unique purchasing customers. Both views count known customers with at least one sale in the selected period. Separate lines on one invoice count as one purchase. Cancellation credits reduce net spend without adding purchases or resetting recency.
+
+| Try asking | What the answer measures |
+| --- | --- |
+| Show repeat customer rate in 2011. | The percentage of buyers with at least two distinct sales invoices in the period. |
+| Show customer retention rate from January to November 2011. | The percentage of buyers from January–November 2010 who also purchased in January–November 2011. |
+| Show inactive customers in 2011. | Buyers whose most recent purchase was at least 90 days before the last covered day. |
+| Show RFM segments in 2011. | Each buyer appears once. Inactive takes precedence. Among the remaining buyers, repeat buyers with at least £1,000 in net spend are High value. The others fall into Repeat or One-time. |
+| Show the top five customers by net revenue in 2011. | Buyers ranked by net spend. Purchase frequency and recency are also available. The demo uses anonymous ranks. |
+
+Annual 2011 retention compares 1 January–9 December in both years. A missing or overlapping prior period produces **No data**. For example, annual 2010 retention is unavailable because coverage starts in December 2009. A measured 0% means a prior group existed and none of those buyers returned.
+
 ## Choose a starting point
 
 | Goal | What you need | Instructions |

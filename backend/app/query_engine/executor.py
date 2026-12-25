@@ -18,18 +18,17 @@ from app.query_engine.builder import BuiltQuery
 
 from app.query_engine.validator import validate_query
 
-from app.semantic.registry import load_catalog
+from app.semantic.registry import load_catalog, retention_window
 
 from app.integrations.databricks.connection import (
     get_connection,
 )
 
-from app.services.analytics_service import (
-    AnalyticsExecutionError,
-)
-
-
 logger = logging.getLogger(__name__)
+
+
+class AnalyticsExecutionError(RuntimeError):
+    """Database query execution failed."""
 
 
 # ==========================================
@@ -70,21 +69,21 @@ def get_coverage_warning(
 ) -> str | None:
     """Identify historical data coverage limitations."""
 
-    catalog = load_catalog()
+    source_start, source_end = get_source_coverage_dates()
+    source_end_exclusive = source_end + timedelta(days=1)
 
-    coverage = catalog.business.source_coverage
-
-    source_start = date.fromisoformat(
-        coverage.start_date
-    )
-
-    source_end = date.fromisoformat(
-        coverage.end_date
-    )
-
-    source_end_exclusive = (
-        source_end + timedelta(days=1)
-    )
+    if plan.metric == "customer_retention_rate":
+        prior = retention_window(plan)
+        if prior is None:
+            return (
+                "Retention requires a complete, non-overlapping comparison period "
+                "one year earlier. Try January to November 2011."
+            )
+        if plan.end_date_exclusive > source_end_exclusive:
+            return (
+                f"Coverage ends on {source_end}. Retention compares {plan.start_date} "
+                f"through {source_end} with {prior[0]} through {prior[1] - timedelta(days=1)}."
+            )
 
     if (
         plan.start_date < source_start
@@ -346,7 +345,14 @@ def execute_validated_query(
 
         metric_name=metric.name,
 
-        description=metric.description,
+        description=(
+            "Known buyers who last bought at least 90 days before the last covered day "
+            "are Inactive. Of the remaining buyers, those with at least two sales invoices "
+            "and £1,000 or more in net revenue are High value. Other buyers with multiple "
+            "invoices are Repeat, and those with one invoice are One-time."
+            if plan.dimensions == ["rfm_segment"]
+            else metric.description
+        ),
 
         unit=metric.unit,
 

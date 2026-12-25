@@ -123,10 +123,49 @@ def test_explicit_metrics_skip_models_but_still_validate_sql(
         "Show the top 501 countries by net revenue in 2011.",
         "Show the top five products by net revenue in France in 2011.",
         "How many unique customers purchased in 2011 excluding returns?",
+        "Show monthly repeat customers in 2011.",
+        "Show customer retention rate in France in 2011.",
+        "How many customers were inactive for 30 days in 2011?",
+        "Show RFM segments by country in 2011.",
+        "Show the top five customers by profit in 2011.",
     ],
 )
 def test_qualified_or_ambiguous_questions_use_original_planner(question):
     assert explicit_metric_plan(question) is None
+
+
+@pytest.mark.parametrize(
+    "question,metric,dimensions",
+    [
+        ("Show RFM segments in 2011.", "unique_customers", ["rfm_segment"]),
+        ("Show repeat customers in 2011.", "repeat_customers", []),
+        ("What percentage of customers purchased more than once in 2011?",
+         "repeat_customer_rate", []),
+        ("How many customers were inactive for at least 90 days in 2011?",
+         "inactive_customers", []),
+        ("Show customer retention rate from January to November 2011.",
+         "customer_retention_rate", []),
+        ("Show the top five customers by net revenue in 2011.",
+         "customer_monetary_value", ["customer"]),
+        ("Show me the top 5 customers by purchase frequency in 2011.",
+         "purchase_frequency", ["customer"]),
+        ("Show top 5 customers by recency in 2011.", "customer_recency", ["customer"]),
+    ],
+)
+def test_customer_questions_and_year_followups_skip_the_model(question, metric, dimensions):
+    with patch("app.agents.supervisor.invoke_llm") as route:
+        state = supervisor_agent({"question": question})
+        route.assert_not_called()
+    assert state["selected_agent"] == "customer"
+    plan = state["planning_decision"].plan
+    assert (plan.metric, plan.dimensions) == (metric, dimensions)
+    if dimensions == ["customer"]:
+        assert (plan.limit, plan.order_by, plan.order_direction) == (5, metric, "desc")
+    validate_query(plan, build_query(plan))
+    history = [{"role": "user", "content": question}, {"role": "assistant", "content": "Result"}]
+    with patch("app.memory.context_resolver.invoke_llm") as resolve:
+        assert resolve_question("What about 2010?", history, plan) == question.replace("2011", "2010")
+        resolve.assert_not_called()
 
 
 @pytest.mark.parametrize(

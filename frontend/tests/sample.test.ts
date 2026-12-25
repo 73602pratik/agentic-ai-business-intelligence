@@ -10,8 +10,60 @@ test('historical amounts match the backend benchmark and rates are already perce
   assert.equal(monthlyRevenue(2011)[10], 1461756.25);
   assert.equal(formatValue('3.14159', 'percent'), '3.14%');
   assert.equal(formatValue(null, 'GBP'), '—');
-  assert.equal(sampleMetrics.length, 9);
+  assert.equal(sampleMetrics.length, 16);
   assert.throws(() => sampleMetric('net_profit', 2011));
+});
+
+test('customer metrics in chat and explorer use the same buyer population', async () => {
+  for (const metric of sampleMetrics.filter((item) => item.domain === 'customer')) {
+    const result = sampleMetric(metric.metric_id, 2011);
+    const reply = await sampleAnswer('Show ' + metric.name + ' for 2011.');
+    assert.equal(reply.status, 'success', metric.name);
+    assert.equal(reply.analytics?.metric_id, metric.metric_id);
+    assert.equal(reply.analytics?.rows[0][metric.metric_id], result.value);
+    assert.equal(reply.analytics?.rows[0].matched_records, result.matched_records);
+  }
+  assert.equal(sampleMetric('repeat_customers', 2011).value, 2717);
+  assert.equal(sampleMetric('inactive_customers', 2011).value, 1330);
+  assert.equal(formatValue(sampleMetric('repeat_customer_rate', 2011).value, 'percent'), '64.4%');
+  const retention = sampleMetric('customer_retention_rate', 2011);
+  assert.equal(retention.matched_records, 4199);
+  assert.equal(formatValue(retention.value, 'percent'), '62.92%');
+  assert.equal(sampleMetric('customer_retention_rate', 2010).value, null);
+  assert.equal(sampleMetric('customer_retention_rate', 2010, 12).status, 'success');
+});
+
+test('RFM accounts for every buyer once and preserves a year follow-up', async () => {
+  const segments = await sampleAnswer('Show RFM segments in 2011.');
+  const earlier = await sampleAnswer('What about 2010?', segments);
+  for (const [year, response] of [
+    [2011, segments],
+    [2010, earlier],
+  ] as const) {
+    assert.deepEqual(response.analytics?.dimensions, ['rfm_segment']);
+    assert.equal(
+      response.analytics?.rows.reduce((sum, row) => sum + Number(row.unique_customers), 0),
+      sampleMetric('unique_customers', year).value,
+    );
+  }
+  const ranking = await sampleAnswer('Show top 3 customers by purchase frequency in 2011.');
+  assert.deepEqual(
+    ranking.analytics?.rows.map((row) => row.purchase_frequency),
+    [188, 174, 118],
+  );
+  assert.ok(ranking.analytics?.rows.every((row) => !/^\d{5}$/.test(String(row.customer))));
+});
+
+test('demo does not drop filters or replace unsupported customer questions with counts', async () => {
+  for (const question of [
+    'Show customer retention rate in France in 2011.',
+    'Show monthly repeat customers in 2011.',
+    'Show RFM segments from May to September 2011.',
+    'How many customers were inactive for 30 days in 2011?',
+    'Show top 11 customers by net revenue in 2011.',
+    'Show customer lifetime value in 2011.',
+  ])
+    assert.equal((await sampleAnswer(question)).status, 'unsupported', question);
 });
 
 test('all starter conversations yield genuine analytics', async () => {

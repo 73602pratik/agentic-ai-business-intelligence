@@ -2,6 +2,7 @@
 """Deterministic SQL generation from validated query plans."""
 
 from dataclasses import dataclass
+from datetime import date, timedelta
 
 from app.schemas.query_plan import (
     QueryPlan,
@@ -11,6 +12,8 @@ from app.schemas.query_plan import (
 from app.semantic.registry import (
     DimensionDefinition,
     load_catalog,
+    retention_window,
+    uses_buyer_profiles,
     validate_query_plan,
 )
 
@@ -130,6 +133,48 @@ def build_filter(
     return condition, [value]
 
 
+def _buyer_source(plan: QueryPlan) -> BuiltQuery:
+    """Reduce invoice lines to one row per eligible buyer before aggregating."""
+    catalog = load_catalog()
+    fact = catalog.tables["f"].name
+    coverage = catalog.business.source_coverage
+    start = max(plan.start_date, date.fromisoformat(coverage.start_date))
+    end = min(plan.end_date_exclusive, date.fromisoformat(coverage.end_date) + timedelta(days=1))
+
+    if plan.metric == "customer_retention_rate":
+        prior = retention_window(plan)
+        if prior is None:
+            # An unavailable cohort must yield no data, not a zero retention rate.
+            return BuiltQuery(f"SELECT 0 AS retained FROM {fact} f WHERE FALSE", ())
+        previous_start, previous_end = prior
+        # Scan the two periods together. The earliest purchase must be in the
+        # baseline and only a purchase in the current window counts as retained.
+        sql = f"""SELECT f.customer_key,
+        MAX(CASE WHEN f.transaction_date >= CAST(? AS DATE) THEN 1 ELSE 0 END) AS retained
+    FROM {fact} f
+    WHERE f.customer_key != 'UNKNOWN' AND f.transaction_type = 'SALE'
+      AND f.transaction_date >= CAST(? AS DATE) AND f.transaction_date < CAST(? AS DATE)
+    GROUP BY f.customer_key
+    HAVING MIN(f.transaction_date) < CAST(? AS DATE)"""
+        dates = (start, previous_start, end, previous_end)
+    else:
+        # Keep cancellation credits in monetary value, but only sales qualify
+        # customers, update the last purchase or contribute to order frequency.
+        sql = f"""SELECT f.customer_key,
+        DATEDIFF(CAST(? AS DATE),
+            MAX(CASE WHEN f.transaction_type = 'SALE' THEN f.transaction_date END)) AS recency,
+        COUNT(DISTINCT CASE WHEN f.transaction_type = 'SALE' THEN f.invoice_no END) AS frequency,
+        SUM(f.signed_revenue) AS monetary
+    FROM {fact} f
+    WHERE f.customer_key != 'UNKNOWN'
+      AND f.transaction_date >= CAST(? AS DATE) AND f.transaction_date < CAST(? AS DATE)
+    GROUP BY f.customer_key
+    HAVING COUNT(CASE WHEN f.transaction_type = 'SALE' THEN 1 END) > 0"""
+        dates = (end - timedelta(days=1), start, end)
+
+    return BuiltQuery(sql, tuple(day.isoformat() for day in dates))
+
+
 # ==========================================
 # 6. MAIN SQL QUERY BUILDER
 # ==========================================
@@ -147,9 +192,7 @@ def build_query(plan: QueryPlan) -> BuiltQuery:
 
     catalog = load_catalog()
 
-    metric = catalog.metrics[plan.metric]
-
-    fact_table = catalog.tables["f"]
+    metric_expression = catalog.metrics[plan.metric].expression
 
     # ======================================
     # 7. INITIALIZE SQL COMPONENTS
@@ -163,15 +206,21 @@ def build_query(plan: QueryPlan) -> BuiltQuery:
 
     join_clauses: list[str] = []
 
-    where_conditions: list[str] = [
-        "f.transaction_date >= CAST(? AS DATE)",
-        "f.transaction_date < CAST(? AS DATE)",
-    ]
-
-    parameters: list[str | int] = [
-        plan.start_date.isoformat(),
-        plan.end_date_exclusive.isoformat(),
-    ]
+    where_conditions: list[str] = []
+    parameters: list[str | int] = []
+    if uses_buyer_profiles(plan):
+        buyers = _buyer_source(plan)
+        source = f"(\n    {buyers.sql}\n) AS buyers"
+        parameters.extend(buyers.parameters)
+        if "rfm_segment" in plan.dimensions:
+            metric_expression = "COUNT(*)"
+    else:
+        source = f"{catalog.tables['f'].name} f"
+        where_conditions = [
+            "f.transaction_date >= CAST(? AS DATE)",
+            "f.transaction_date < CAST(? AS DATE)",
+        ]
+        parameters.extend([plan.start_date.isoformat(), plan.end_date_exclusive.isoformat()])
 
     # ======================================
     # 8. PROCESS GROUPING DIMENSIONS
@@ -196,7 +245,7 @@ def build_query(plan: QueryPlan) -> BuiltQuery:
     # ======================================
 
     select_columns.append(
-        f"{metric.expression} AS {plan.metric}"
+        f"{metric_expression} AS {plan.metric}"
     )
 
     select_columns.append(
@@ -251,9 +300,12 @@ def build_query(plan: QueryPlan) -> BuiltQuery:
                 "Unsupported table relationship."
             )
 
+        join = table.join
+        if uses_buyer_profiles(plan):
+            join = join.replace("f.customer_key", "buyers.customer_key")
         join_clauses.append(
             f"INNER JOIN {table.name} {table_alias}\n"
-            f"    ON {table.join}"
+            f"    ON {join}"
         )
 
     # ======================================
@@ -262,16 +314,17 @@ def build_query(plan: QueryPlan) -> BuiltQuery:
 
     sql_parts = [
         "SELECT\n    " + ",\n    ".join(select_columns),
-        f"FROM {fact_table.name} f",
+        f"FROM {source}",
     ]
 
     # Add required JOIN statements
     sql_parts.extend(join_clauses)
 
     # Add WHERE conditions
-    sql_parts.append(
-        "WHERE " + "\n  AND ".join(where_conditions)
-    )
+    if where_conditions:
+        sql_parts.append(
+            "WHERE " + "\n  AND ".join(where_conditions)
+        )
 
     # ======================================
     # GROUPING, SORTING AND RANKING
@@ -294,7 +347,7 @@ def build_query(plan: QueryPlan) -> BuiltQuery:
 
         # Sort by the selected business metric
         if plan.order_by == plan.metric:
-            sort_expression = metric.expression
+            sort_expression = metric_expression
         # Sort by a selected dimension
         elif plan.order_by in plan.dimensions:
             sort_expression = (

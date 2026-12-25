@@ -9,8 +9,11 @@ const production = target === 'production';
 const file = production ? '../.env.production' : '.env.local';
 const readConfig = () => parseEnv(readFileSync(resolve(__dirname, '..', file), 'utf8'));
 
-const port = production ? process.env.MERIDIAN_PORT || readConfig().MERIDIAN_PORT || '3000' : '3000';
-if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) throw Error('Invalid MERIDIAN_PORT.');
+const port = production
+  ? process.env.MERIDIAN_PORT || readConfig().MERIDIAN_PORT || '3000'
+  : process.env.PORT || '3000';
+if (!/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535)
+  throw Error(production ? 'Invalid MERIDIAN_PORT.' : 'Invalid PORT.');
 exports.origin = 'http://127.0.0.1:' + port;
 exports.production = production;
 

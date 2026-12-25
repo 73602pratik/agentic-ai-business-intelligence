@@ -4,8 +4,11 @@ import { parseArgs } from 'node:util';
 import { origin, passwordFor, production } from './live-target.cjs';
 import reference from '../src/lib/sample/aggregates.json' with { type: 'json' };
 
-const { values } = parseArgs({ options: { ready: { type: 'boolean' }, model: { type: 'boolean' } } });
-if (values.ready && values.model) throw Error('Choose either --ready or --model.');
+const { values } = parseArgs({
+  options: { ready: { type: 'boolean' }, model: { type: 'boolean' }, customers: { type: 'boolean' } },
+});
+if (values.ready && (values.model || values.customers))
+  throw Error('--ready cannot be combined with warehouse checks.');
 
 const timings = [];
 async function request(step, path, { body, cookie, status = 200 } = {}) {
@@ -66,6 +69,48 @@ function checkMonths(answer, year) {
   }
 }
 
+async function checkCustomers(account) {
+  const year = reference.customers['2011-01:2011-12'];
+  const throughNovember = reference.customers['2011-01:2011-11'];
+  const repeat = await account('Repeat rate', 'analytics/query', {
+    metric: 'repeat_customer_rate',
+    start_date: '2011-01-01',
+    end_date_exclusive: '2012-01-01',
+  });
+  assert.equal(repeat.status, 'success');
+  assert.equal(repeat.matched_records, year.buyers);
+  assert.ok(Math.abs(Number(repeat.value) - (100 * year.repeat_customers) / year.buyers) < 0.001);
+
+  const ask = async (step, question) => {
+    const reply = await account(step, 'chat', { question });
+    assert.equal(reply.status, 'success');
+    assert.equal(reply.selected_agent, 'customer');
+    return reply.analytics;
+  };
+  const retention = await ask(
+    'Retention',
+    'Show customer retention rate from January to November 2011.',
+  );
+  const expected = (100 * throughNovember.retained_customers) / throughNovember.prior_customers;
+  assert.equal(retention.metric_id, 'customer_retention_rate');
+  assert.equal(retention.rows[0].matched_records, throughNovember.prior_customers);
+  assert.ok(Math.abs(Number(retention.rows[0].customer_retention_rate) - expected) < 0.001);
+
+  const rfm = await ask('RFM', 'Show RFM segments in 2011.');
+  assert.deepEqual(rfm.dimensions, ['rfm_segment']);
+  assert.deepEqual(
+    Object.fromEntries(rfm.rows.map((row) => [row.rfm_segment, Number(row.unique_customers)])),
+    year.segments,
+  );
+  const ranking = await ask('Customer ranking', 'Show the top five customers by net revenue in 2011.');
+  assert.deepEqual(ranking.dimensions, ['customer']);
+  assert.deepEqual(
+    ranking.rows.map((row) => Number(row.customer_monetary_value)),
+    year.rankings.customer_monetary_value.slice(0, 5),
+  );
+  console.log('Repeat rate, retention, RFM segments and top customer values matched the source data.');
+}
+
 async function check() {
   const account = await login('user_a');
   const second = await login('user_b');
@@ -74,7 +119,22 @@ async function check() {
   if (production) assert.equal(health.environment, 'production', 'Wrong deployment');
   assert.equal((await account('Database schema', 'health/ready')).status, 'ready');
   const metrics = await account('Catalog', 'analytics/metrics');
-  assert.ok(metrics.some((m) => m.metric_id === 'net_revenue'));
+  for (const id of [
+    'net_revenue',
+    'unique_customers',
+    'repeat_customers',
+    'repeat_customer_rate',
+    'customer_retention_rate',
+    'inactive_customers',
+    'customer_recency',
+    'purchase_frequency',
+    'customer_monetary_value',
+  ]) {
+    assert.ok(
+      metrics.some((m) => m.metric_id === id),
+      'Missing metric ' + id,
+    );
+  }
   console.log('Both accounts signed in. Storage, health and ' + metrics.length + ' metrics available.');
   if (values.ready) return;
 
@@ -102,6 +162,8 @@ async function check() {
   checkMonths(history.messages.at(-1).response_payload, 2010);
   await second('Other account', messages, undefined, 404);
   console.log('Annual benchmark, 22 monthly values, saved follow-up and account isolation passed.');
+
+  if (values.customers) await checkCustomers(account);
 
   // The two saved prompts use explicit plans. This filtered ranking requires model planning.
   if (values.model) {

@@ -1,12 +1,11 @@
 
 """Business analytics service."""
 from decimal import Decimal
-import logging
-from datetime import date
-
-from app.integrations.databricks.connection import get_connection
-
-from app.semantic.registry import load_catalog, get_table
+from app.query_engine.builder import build_query
+from app.query_engine.executor import AnalyticsExecutionError as AnalyticsExecutionError
+from app.query_engine.executor import execute_validated_query
+from app.schemas.query_plan import QueryPlan
+from app.semantic.registry import load_catalog
 
 from app.schemas.analytics import (
     AnalyticsRequest,
@@ -15,15 +14,8 @@ from app.schemas.analytics import (
 )
 
 
-logger = logging.getLogger(__name__)
-
-
 class UnsupportedMetricError(ValueError):
     """Requested metric is not supported."""
-
-
-class AnalyticsExecutionError(RuntimeError):
-    """Database query execution failed."""
 
 
 class AnalyticsService:
@@ -51,122 +43,34 @@ class AnalyticsService:
     ) -> AnalyticsResponse:
         """Calculate a metric for a requested period."""
 
-        # 1. Load the semantic catalog
-        catalog = load_catalog()
-
         metric_id = request.metric.strip().lower()
+        if metric_id not in load_catalog().metrics:
+            raise UnsupportedMetricError(f"Unsupported metric: {metric_id}")
 
-        # 2. Validate the requested metric
-        if metric_id not in catalog.metrics:
-            raise UnsupportedMetricError(
-                f"Unsupported metric: {metric_id}"
-            )
-
-        metric = catalog.metrics[metric_id]
-
-        # 3. Retrieve the approved fact table
-        fact_table = get_table("f")
-
-        # 4. Retrieve historical data coverage
-        source_start = date.fromisoformat(
-            catalog.business.source_coverage.start_date
-        )
-
-        source_end = date.fromisoformat(
-            catalog.business.source_coverage.end_date
-        )
-
-        coverage_warning = None
-
-        if (
-            request.start_date < source_start
-            or request.end_date_exclusive.toordinal()
-            > source_end.toordinal() + 1
-        ):
-            coverage_warning = (
-                "The requested period extends beyond "
-                "the available historical dataset."
-            )
-
-        # 5. Generate SQL using trusted semantic metadata
-        query = f"""
-            SELECT
-                {metric.expression} AS metric_value,
-                COUNT(*) AS matched_records
-
-            FROM {fact_table.name} f
-
-            WHERE f.transaction_date >= CAST(? AS DATE)
-              AND f.transaction_date < CAST(? AS DATE)
-        """.strip()
-
-        # 6. Bind user-supplied parameters separately
-        parameters = [
-            request.start_date.isoformat(),
-            request.end_date_exclusive.isoformat(),
-        ]
-
-        # 7. Execute the query
-        try:
-            with get_connection() as connection:
-                with connection.cursor() as cursor:
-
-                    cursor.execute(
-                        query,
-                        parameters=parameters,
-                    )
-
-                    row = cursor.fetchone()
-
-                    if row is None:
-                        raise RuntimeError(
-                            "No aggregate result returned."
-                        )
-
-                    value = row[0]
-                    matched_records = int(row[1])
-
-        except Exception as exc:
-
-            logger.error(
-                "Analytics execution failed: %s",
-                type(exc).__name__,
-            )
-
-            raise AnalyticsExecutionError(
-                "Unable to retrieve analytical results."
-            ) from exc
-
-        # 8. Generate structured response
-        return AnalyticsResponse(
-            status=(
-                "no_data"
-                if matched_records == 0 or value is None
-                else "success"
-            ),
-
-            metric_id=metric_id,
-            metric_name=metric.name,
-            description=metric.description,
-
-            value=(
-                None if matched_records == 0 else value
-            ),
-
-            unit=metric.unit,
-
+        # The explorer and chat must agree on the buyer population and period.
+        plan = QueryPlan(
+            metric=metric_id,
             start_date=request.start_date,
             end_date_exclusive=request.end_date_exclusive,
-
-            matched_records=matched_records,
-
-            source_start_date=source_start,
-            source_end_date=source_end,
-
-            coverage_warning=coverage_warning,
-
-            sql=query,
         )
+        result = execute_validated_query(plan, build_query(plan))
+        row = result.rows[0] if result.rows else {}
+        return AnalyticsResponse(
+            status=result.status,
+            metric_id=result.metric_id,
+            metric_name=result.metric_name,
+            description=result.description,
+            unit=result.unit,
+            value=row.get(metric_id) if result.status == "success" else None,
+            start_date=result.start_date,
+            end_date_exclusive=result.end_date_exclusive,
+            matched_records=int(row.get("matched_records", 0)),
+            source_start_date=result.source_start_date,
+            source_end_date=result.source_end_date,
+            coverage_warning=result.coverage_warning,
+            sql=result.sql,
+        )
+
 
 def format_analytics_answer(result: AnalyticsResponse) -> str:
     """Convert verified analytics results into readable text."""
@@ -197,6 +101,9 @@ def format_analytics_answer(result: AnalyticsResponse) -> str:
             "units",
         }:
             formatted_value = f"{value:,.0f} {result.unit}"
+
+        elif result.unit in {"days", "orders/customer"}:
+            formatted_value = f"{value:,.2f} {result.unit}"
 
         # Format other numerical values
         else:

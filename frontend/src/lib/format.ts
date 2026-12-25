@@ -1,6 +1,7 @@
 import type { AdvancedAnalyticsResponse, Cell, ChatResponse, Message, Row } from './types';
 
 export function humanize(str: string) {
+  if (str === 'rfm_segment') return 'RFM segment';
   return str.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
 }
 
@@ -9,7 +10,10 @@ export function formatValue(value: Cell, unit: string) {
   if (!Number.isFinite(Number(value))) return String(value);
   const n = Number(value);
   if (unit === 'GBP') return n.toLocaleString('en-GB', { style: 'currency', currency: 'GBP' });
-  return n.toLocaleString('en-GB', { maximumFractionDigits: 2 }) + (unit === 'percent' ? '%' : '');
+  const amount = n.toLocaleString('en-GB', { maximumFractionDigits: 2 });
+  if (unit === 'days') return `${amount} ${amount === '1' ? 'day' : 'days'}`;
+  if (unit === 'orders/customer') return `${amount} ${amount === '1' ? 'order' : 'orders'} per customer`;
+  return amount + (unit === 'percent' ? '%' : '');
 }
 
 export function compact(value: number, unit: string) {
@@ -38,6 +42,17 @@ export function shortMonth(value: string, year = false) {
 
 export function asNumber(cell: Cell) {
   return cell == null || cell === '' || !Number.isFinite(Number(cell)) ? null : Number(cell);
+}
+
+/** Summarize complete segment sets only. A limited ranking has no total buyer count. */
+export function segmentSummary(a: AdvancedAnalyticsResponse) {
+  if (a.dimensions[0] !== 'rfm_segment' || a.has_more_rows || a.status !== 'success') return;
+  const count = a.rows.reduce((sum, row) => sum + Number(row.unique_customers), 0);
+  if (!Number.isFinite(count) || !count) return;
+  const from = formatDate(a.start_date > a.source_start_date ? a.start_date : a.source_start_date);
+  const last = new Date(Date.parse(a.end_date_exclusive) - 86400000).toISOString().slice(0, 10);
+  const through = formatDate(last < a.source_end_date ? last : a.source_end_date);
+  return `**${formatValue(count, '')} buyers** from ${from} to ${through}, grouped by recency, frequency and net spend.`;
 }
 
 /** Condense the server's automatic row preview, preserving its original text in the UI. */

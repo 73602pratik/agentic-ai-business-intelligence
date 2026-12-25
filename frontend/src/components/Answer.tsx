@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, Lightbulb, Route } from 'lucide-react';
 import type { Message } from '@/lib/types';
-import { humanize, monthlySummary } from '@/lib/format';
+import { humanize, monthlySummary, segmentSummary } from '@/lib/format';
 import { CopyButton, Highlight, Spark, Modal } from './UI';
 import { Result, Warning } from './Result';
 
@@ -18,7 +18,8 @@ export function Answer({ message, live }: { message: Message; live: boolean }) {
   const result = message.response_payload;
   const data = result?.analytics ?? message.analytics_result;
   const agent = result?.selected_agent;
-  const summary = live && result ? monthlySummary(result) : undefined;
+  const summary =
+    live && result ? ((data && segmentSummary(data)) ?? monthlySummary(result)) : undefined;
   const hasInsights = !!(result?.insights?.length || result?.recommendations?.length);
   const hasRows = !!(data?.rows?.length && data.columns && data.dimensions && data.status === 'success');
   return (

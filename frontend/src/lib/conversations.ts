@@ -1,6 +1,8 @@
 import type { ChatResponse, Conversation, Message } from './types';
 import { sampleAnswer } from './sample';
 
+const customerSegments = ['Customer segments', 'Show RFM segments in 2011.'];
+
 export const examples = [
   ['Monthly revenue trends', 'Show monthly net revenue from January to November 2011.'],
   ['Top performing products', 'Show the top five products by net revenue in 2011.'],
@@ -9,7 +11,10 @@ export const examples = [
   ['Sales forecast', 'Forecast net revenue for the next three months.'],
   ['Average order value', 'Show monthly average order value in 2010.'],
   ['Orders by quarter', 'Show total orders by quarter in 2011.'],
+  customerSegments,
 ];
+
+export const welcomeExamples = [examples[0], examples[1], customerSegments, examples[4]];
 
 export type Thread = Conversation & { messages: Message[] };
 
@@ -61,7 +66,7 @@ export function writeLocal(key: string, value: unknown) {
   }
 }
 
-export function suggestions(response?: ChatResponse | null) {
+function generalQuestions(response?: ChatResponse | null) {
   if (!response || response.status !== 'success') return [examples[0][1], examples[1][1]];
   if (response.forecast) return ['Show monthly gross sales in 2011', 'Show revenue by country'];
   if (response.analytics?.dimensions.includes('country'))
@@ -76,4 +81,31 @@ export function suggestions(response?: ChatResponse | null) {
     ];
   }
   return ['Break it down by country', 'Show the top 5 products', 'Forecast the next 3 months'];
+}
+
+export function suggestions(response?: ChatResponse | null) {
+  if (response?.status !== 'success' || response.selected_agent !== 'customer' || !response.analytics)
+    return generalQuestions(response).map((question) => ({ question, label: question }));
+
+  const { dimensions, metric_id, start_date } = response.analytics;
+  const year = start_date.startsWith('2010') ? '2010' : '2011';
+  const prompts = [];
+  if (!dimensions.includes('rfm_segment'))
+    prompts.push({ label: `RFM segments · ${year}`, question: `Show RFM segments in ${year}` });
+  if (metric_id !== 'repeat_customer_rate')
+    prompts.push({
+      label: `Repeat purchase rate · ${year}`,
+      question: `Show repeat customer rate in ${year}`,
+    });
+  if (metric_id !== 'customer_retention_rate')
+    prompts.push({
+      label: 'Retention · Jan–Nov 2011',
+      question: 'Show customer retention rate from January to November 2011',
+    });
+  if (!dimensions.includes('customer'))
+    prompts.push({
+      label: `Top 5 customers by net revenue · ${year}`,
+      question: `Show the top five customers by net revenue in ${year}`,
+    });
+  return prompts.slice(0, 3);
 }

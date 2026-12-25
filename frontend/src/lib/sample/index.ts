@@ -1,7 +1,15 @@
-import { compact, formatValue } from '../format';
+import { compact, formatValue, segmentSummary } from '../format';
 import type { AdvancedAnalyticsResponse, ChatResponse, Row } from '../types';
 import { forecast } from './forecast';
-import { definitions, groups, metadata, monthKey, periods } from './metrics';
+import {
+  customerMetrics,
+  customerResult,
+  definitions,
+  groups,
+  metadata,
+  monthKey,
+  periods,
+} from './metrics';
 export { monthlyRevenue, sampleMetric, sampleMetrics } from './metrics';
 
 const months = [
@@ -111,6 +119,82 @@ function describe(first: string, last: string) {
   return `from ${from} to ${to} ${year}`;
 }
 
+const customerMeasures: Record<string, string> = {
+  'repeat buyers': 'repeat_customers',
+  'how many repeat customers did we have': 'repeat_customers',
+  'how many repeat customers purchased': 'repeat_customers',
+  'how many customers purchased more than once': 'repeat_customers',
+  'repeat purchase rate': 'repeat_customer_rate',
+  'repeat buyer rate': 'repeat_customer_rate',
+  'what percentage of customers purchased more than once': 'repeat_customer_rate',
+  'what percentage of customers purchased repeatedly': 'repeat_customer_rate',
+  'what percentage of customers purchase repeatedly': 'repeat_customer_rate',
+  'customer retention': 'customer_retention_rate',
+  'retention rate': 'customer_retention_rate',
+  'how many customers were inactive': 'inactive_customers',
+  'how many customers were inactive for at least 90 days': 'inactive_customers',
+  'how many customers were inactive for 90 days': 'inactive_customers',
+  'how many customers were inactive for 90 or more days': 'inactive_customers',
+  'inactive buyers': 'inactive_customers',
+  'inactive customer count': 'inactive_customers',
+  'average days since last purchase': 'customer_recency',
+  'average customer recency': 'customer_recency',
+  'average purchase frequency': 'purchase_frequency',
+  'average customer monetary value': 'customer_monetary_value',
+  'average net revenue per customer': 'customer_monetary_value',
+  'orders per customer': 'purchase_frequency',
+  'net revenue per customer': 'customer_monetary_value',
+};
+
+const monthPattern = '(?:' + months.join('|') + ')';
+const reportingPeriod = new RegExp(
+  ` (?:(?:in|for|from) )?(?:(?:${monthPattern}(?: to ${monthPattern})?|q[1-4]) )?\\d{4}$`,
+  'i',
+);
+
+// Only accept a complete supported question. A filtered subset cannot be
+// reconstructed from the published buyer aggregates.
+function customerPlan(text: string, prior?: AdvancedAnalyticsResponse | null) {
+  if (
+    prior &&
+    (customerMetrics[prior.metric_id] || prior.dimensions.includes('rfm_segment')) &&
+    /^(?:what|how) about \d{4}$/.test(text)
+  ) {
+    return {
+      metric: prior.metric_id,
+      dimensions: prior.dimensions,
+      limit: prior.dimensions[0] === 'customer' ? prior.result_limit : undefined,
+    };
+  }
+  const scope = text
+    .replace(/^(?:show(?: me)?|list|what was|what were|what is) (?:our |the )?/, '')
+    .replace(reportingPeriod, '');
+  if (
+    /^(?:rfm (?:segments|segmentation|analysis)|customer segments?(?: by rfm)?|customer segmentation|customers by rfm segment)$/.test(
+      scope,
+    )
+  )
+    return { metric: 'unique_customers', dimensions: ['rfm_segment'] };
+  const ranking = scope.match(
+    /^(?:top (\d+) customers by|which (\d+) customers generated the (?:highest|most)) (net revenue|revenue|monetary value|purchase frequency|recency)$/,
+  );
+  if (ranking) {
+    const limit = Number(ranking[1] || ranking[2]);
+    if (limit < 1 || limit > 10) return;
+    const metric =
+      ranking[3] === 'recency'
+        ? 'customer_recency'
+        : ranking[3] === 'purchase frequency'
+          ? 'purchase_frequency'
+          : 'customer_monetary_value';
+    return { metric, dimensions: ['customer'], limit };
+  }
+  const metric =
+    Object.values(customerMetrics).find((m) => m.name.toLowerCase() === scope)?.metric_id ??
+    customerMeasures[scope];
+  if (metric && Object.hasOwn(customerMetrics, metric)) return { metric, dimensions: [] };
+}
+
 /** Deterministic sample prompts only. Unrecognised requests never call a live service. */
 export async function sampleAnswer(question: string, previous?: ChatResponse): Promise<ChatResponse> {
   const q = question
@@ -129,9 +213,55 @@ export async function sampleAnswer(question: string, previous?: ChatResponse): P
   });
   const limited = () =>
     reject(
-      'The sample supports monthly trends, totals and top product or country rankings. Try “Show monthly revenue in 2011” or connect to the live service for other questions.',
+      'The sample supports monthly trends, totals, customer segments and selected rankings. Try “Show RFM segments in 2011” or connect to the live service for other questions.',
     );
+  const text = q
+    .trim()
+    .replace(/[?.]+$/, '')
+    .replace(/\s+/g, ' ');
+  const customer = customerPlan(text, prior);
+  if (customer) {
+    const [first, last] = interval(text, /^(?:what|how) about /.test(text) ? prior : undefined);
+    if (!timeline.includes(first) || !timeline.includes(last) || first > last)
+      return reject('Choose a period between December 2009 and 9 December 2011.', 'no_data');
+    const { metric, dimensions, limit } = customer;
+    const analytics = customerResult(metric, first, last, dimensions, limit);
+    if (!analytics) return limited();
+    const range = describe(first, last);
+    const { status, rows, unit, metric_name } = analytics;
+    let answer: string;
+    if (status === 'no_data')
+      answer = 'No comparable group of buyers is available from the same period one year earlier.';
+    else if (dimensions[0] === 'rfm_segment')
+      answer = segmentSummary(analytics) ?? `Customer segments ${range}.`;
+    else if (dimensions[0] === 'customer')
+      answer = `Top ${rows.length} customers by ${metric_name.toLowerCase()} ${range}. The demo shows anonymous ranks only.`;
+    else if (metric === 'customer_retention_rate')
+      answer = `${formatValue(rows[0][metric], unit)} of the ${formatValue(rows[0].matched_records, '')} buyers from the same period one year earlier purchased again ${range}.`;
+    else answer = `${metric_name} ${range} was ${formatValue(rows[0][metric], unit)}.`;
+    return {
+      status,
+      question,
+      answer,
+      analytics,
+      selected_agent: 'customer',
+      routing_reason: 'Local Online Retail II sample · Customer analytics.',
+      planning_decision: {
+        status: 'query',
+        plan: {
+          metric,
+          dimensions,
+          start_date: analytics.start_date,
+          end_date_exclusive: analytics.end_date_exclusive,
+          ...(dimensions[0] === 'customer' && { order_by: metric, order_direction: 'desc', limit }),
+        },
+      },
+    };
+  }
   if (
+    /\b(?:rfm|segment\w*|inactive|repeat\w*|frequency|recency|monetary|per customer|more than once|last purchase|lifetime)\b/.test(
+      q,
+    ) ||
     /\b(profit|margin|expense|cost|inventory|stock|today|current|hire|employees|retention|churn|why|week|daily|yesterday|this year|last year|bottom|lowest|share|median|region|continent|growth rate)\w*\b/.test(
       q,
     ) ||
@@ -184,7 +314,9 @@ export async function sampleAnswer(question: string, previous?: ChatResponse): P
           ? 'quarter'
           : /annual|yearly|by year/.test(q)
             ? 'year'
-            : follow && !/\b(?:total|q[1-4])\b/.test(q)
+            : follow &&
+                !/\b(?:total|q[1-4])\b/.test(q) &&
+                !['customer', 'rfm_segment'].includes(prior?.dimensions[0] ?? '')
               ? prior?.dimensions.at(-1)
               : '');
   const rows: Row[] = [];

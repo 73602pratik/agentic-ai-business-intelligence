@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, CodeXml, LoaderCircle, MessageSquareText, Play } from 'lucide-react';
 import { describeError, request } from '@/lib/api';
-import { formatDate, formatValue } from '@/lib/format';
+import { formatDate, formatValue, humanize } from '@/lib/format';
 import { sampleMetric, sampleMetrics } from '@/lib/sample';
 import type { AnalyticsResponse, MetricInfo } from '@/lib/types';
 import { CopyButton } from './UI';
@@ -15,6 +15,14 @@ type Year = 2009 | 2010 | 2011;
 const months = Array.from({ length: 12 }, (_, index) =>
   formatDate(new Date(Date.UTC(2011, index)).toISOString(), { month: 'long' }),
 );
+
+function matchedRecordsLabel(metric: MetricInfo, count: number) {
+  const size = formatValue(count, '');
+  if (metric.domain !== 'customer' || metric.metric_id === 'unique_customers')
+    return `${size} matching ${count === 1 ? 'record' : 'records'}`;
+  const period = metric.metric_id === 'customer_retention_rate' ? 'prior' : 'selected';
+  return `${size} ${count === 1 ? 'buyer' : 'buyers'} in the ${period} period`;
+}
 
 export function Metrics({ live, onAsk }: Props) {
   return live ? (
@@ -84,10 +92,16 @@ function Picker({ live, metrics, onAsk }: Props & { metrics: readonly MetricInfo
         <label className={styles.field}>
           Metric
           <select value={metric.metric_id} onChange={(e) => setMetricId(e.target.value)}>
-            {metrics.map((item) => (
-              <option key={item.metric_id} value={item.metric_id}>
-                {item.name}
-              </option>
+            {Array.from(new Set(metrics.map((item) => item.domain)), (domain) => (
+              <optgroup key={domain} label={humanize(domain)}>
+                {metrics
+                  .filter((item) => item.domain === domain)
+                  .map((item) => (
+                    <option key={item.metric_id} value={item.metric_id}>
+                      {item.name}
+                    </option>
+                  ))}
+              </optgroup>
             ))}
           </select>
           <ChevronDown size={16} aria-hidden />
@@ -195,10 +209,7 @@ function Reading({
             <p className={styles.value}>
               {result.status === 'no_data' ? 'No data' : formatValue(result.value, result.unit)}
             </p>
-            <p>
-              {result.matched_records.toLocaleString('en-GB')} matching{' '}
-              {result.matched_records === 1 ? 'record' : 'records'}
-            </p>
+            {result.status === 'success' && <p>{matchedRecordsLabel(metric, result.matched_records)}</p>}
           </div>
         )}
         {result?.coverage_warning && <Warning text={result.coverage_warning} />}
@@ -219,7 +230,7 @@ function Reading({
           </summary>
           {live && (
             <p className="mb-2">
-              Date parameters · {result.start_date} to {result.end_date_exclusive} (exclusive)
+              Requested period · {result.start_date} to {result.end_date_exclusive} (exclusive)
             </p>
           )}
           <div className="relative">

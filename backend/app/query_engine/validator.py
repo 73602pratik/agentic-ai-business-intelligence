@@ -13,6 +13,7 @@ from app.query_engine.builder import (
 
 from app.semantic.registry import (
     load_catalog,
+    uses_buyer_profiles,
     validate_query_plan,
 )
 
@@ -128,7 +129,7 @@ def validate_tables(tree: exp.Select) -> None:
 # 4. VALIDATE COLUMNS
 # ==========================================
 
-def validate_columns(tree: exp.Select) -> None:
+def validate_columns(tree: exp.Select, plan: QueryPlan) -> None:
     """Ensure every referenced column is approved."""
 
     catalog = load_catalog()
@@ -138,9 +139,30 @@ def validate_columns(tree: exp.Select) -> None:
         for table in tree.find_all(exp.Table)
     }
 
+    # The outer query can only read approved projections of the buyer subquery.
+    # Its source columns are still checked against the physical catalog below.
+    derived_columns: set[str] = set()
+    if uses_buyer_profiles(plan):
+        from_clause = tree.args.get("from_")
+        source = from_clause.this if from_clause else None
+        if not isinstance(source, exp.Subquery) or source.alias != "buyers":
+            raise SQLValidationError("Expected a buyer profile subquery.")
+        derived_columns = (
+            {"customer_key", "retained"}
+            if plan.metric == "customer_retention_rate"
+            else {"customer_key", "recency", "frequency", "monetary"}
+        )
+        derived_columns.intersection_update(source.this.named_selects)
+
     for column in tree.find_all(exp.Column):
 
         alias = column.table
+        if (
+            alias == "buyers"
+            and column.name in derived_columns
+            and column.find_ancestor(exp.Select) is tree
+        ):
+            continue
 
         if alias not in available_aliases:
 
@@ -304,7 +326,7 @@ def validate_query(
     # Run independent security checks
     validate_tables(tree)
 
-    validate_columns(tree)
+    validate_columns(tree, plan)
 
     validate_grouping(tree, plan)
 
