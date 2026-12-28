@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from time import perf_counter
 
+from app.orchestration.progress import ChatCancelled, checkpoint, watch_query
 from app.schemas.query_plan import QueryPlan
 
 from app.schemas.analytics import (
@@ -154,6 +155,7 @@ def execute_validated_query(
 
         connection_start = perf_counter()
 
+        checkpoint()
         with get_connection() as connection:
 
             connection_time_ms = (
@@ -170,7 +172,7 @@ def execute_validated_query(
             cursor_start = perf_counter()
 
             execution_stage = "cursor_creation"
-            with connection.cursor() as cursor:
+            with connection.cursor() as cursor, watch_query(cursor.cancel):
 
                 cursor_time_ms = (
                     perf_counter() - cursor_start
@@ -184,6 +186,7 @@ def execute_validated_query(
                     trusted_query.sql,
                     parameters=trusted_query.parameters,
                 )
+                checkpoint()
 
                 query_time_ms = (
                     perf_counter() - query_start
@@ -230,7 +233,11 @@ def execute_validated_query(
             len(raw_rows),
         )
 
+    except ChatCancelled:
+        raise
     except Exception as exc:
+        # A driver's cancellation exception is an expected result after a disconnect.
+        checkpoint()
         logger.error(
             "Advanced SQL execution failed | "
             "stage=%s | "

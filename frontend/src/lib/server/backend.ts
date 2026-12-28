@@ -1,50 +1,54 @@
+import { NextResponse } from 'next/server';
+import { serviceError } from '../api';
 import { failure, json } from './http';
 
-// Never relay exception text, request bodies or validation inputs from FastAPI.
-const errors: Record<string, string> = {
-  UNAUTHORIZED: 'The workspace rejected this account. Please sign in again.',
-  CONVERSATION_NOT_FOUND: 'This conversation could not be found.',
-  CONVERSATION_CONFLICT: 'This conversation has changed. Reopen it before trying again.',
-  CONVERSATION_STORAGE_ERROR: 'Conversation history is temporarily unavailable.',
-  ANALYTICS_EXECUTION_FAILED: 'The data warehouse could not run this query. Try again later.',
-  INVALID_LLM_OUTPUT: "The assistant couldn't interpret this question. Try rephrasing it.",
-  LLM_EXECUTION_FAILED: 'The assistant is temporarily unavailable. Try again later.',
-  UNSUPPORTED_METRIC: 'Choose a metric from the catalog.',
-};
-
-function upstreamError(status: number, code: unknown) {
-  if (typeof code === 'string' && Object.hasOwn(errors, code)) {
-    return failure(status, code, errors[code]);
+async function forward(upstream: Response, stream: boolean, signal: AbortSignal) {
+  if (!upstream.ok) {
+    const data = await upstream.json().catch(() => null);
+    const detail = serviceError(upstream.status, data?.detail?.code);
+    return failure(upstream.status, detail.code, detail.message);
   }
-  if (status === 422) return failure(422, 'VALIDATION_ERROR', 'Check your input and try again.');
-  if (status === 429) return failure(429, 'RATE_LIMITED', 'Please wait a moment before retrying.');
-  return failure(status, 'BACKEND_ERROR', 'The analytics service could not complete this request.');
+  if (!stream) return json(await upstream.json(), upstream.status);
+  const type = upstream.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  if (type !== 'text/event-stream' || !upstream.body) {
+    await upstream.body?.cancel();
+    return failure(502, 'INVALID_STREAM', 'The chat service did not start a response.');
+  }
+  // Keep backpressure and cancellation connected after the initial HTTP response.
+  const body = upstream.body.pipeThrough(new TransformStream(), { signal });
+  return new NextResponse(body, {
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'private, no-store, no-transform',
+      'X-Accel-Buffering': 'no',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
 }
 
 export async function backend(
   path: string,
   key: string,
   signal: AbortSignal,
+  method = 'GET',
   body?: Record<string, unknown>,
 ) {
-  const timeout = AbortSignal.timeout(body ? 120_000 : 15_000);
+  const timeout = AbortSignal.timeout(method === 'POST' ? 120_000 : 15_000);
+  const combined = AbortSignal.any([signal, timeout]);
   try {
     const base = new URL(process.env.BI_BACKEND_URL || 'http://127.0.0.1:8002');
     if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) {
       return failure(503, 'CONFIGURATION_ERROR', 'Check the analytics service address.');
     }
     const upstream = await fetch(`${base.origin}/api/v1/${path}`, {
-      method: body ? 'POST' : 'GET',
+      method,
       headers: { 'Content-Type': 'application/json', 'X-API-Key': key },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.any([signal, timeout]),
+      signal: combined,
       cache: 'no-store',
       redirect: 'error',
     });
-    const data = await upstream.json();
-    const response = upstream.ok
-      ? json(data, upstream.status)
-      : upstreamError(upstream.status, data?.detail?.code);
+    const response = await forward(upstream, path === 'chat/stream', combined);
     for (const header of ['x-request-id', 'x-response-time-ms']) {
       const value = upstream.headers.get(header);
       if (value) response.headers.set(header, value);

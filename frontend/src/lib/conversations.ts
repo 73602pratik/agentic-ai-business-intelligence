@@ -22,13 +22,25 @@ export function turn(question: string, response: ChatResponse, at: string): Mess
   return [
     { id: crypto.randomUUID(), role: 'user', content: question, created_at: at },
     {
-      id: crypto.randomUUID(),
+      id: response.message_id ?? crypto.randomUUID(),
+      localOnly: !response.message_id,
       role: 'assistant',
       content: response.answer,
       created_at: at,
       response_payload: response,
     },
   ];
+}
+
+export function requestIdFor(question: string, interrupted?: { question: string; requestId: string }) {
+  return interrupted?.question === question ? interrupted.requestId : crypto.randomUUID();
+}
+
+/** Another tab can ask the same question. Only the original request resolves an interruption. */
+export function hasSavedAnswer(messages: Message[], requestId: string) {
+  return messages.some(
+    (item) => item.role === 'assistant' && item.response_payload?.client_request_id === requestId,
+  );
 }
 
 export async function initialDemo(): Promise<Thread[]> {

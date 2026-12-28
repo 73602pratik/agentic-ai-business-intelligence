@@ -13,11 +13,14 @@ from app.memory.context_resolver import (
     get_previous_forecast_request,
     resolve_question,
 )
+from app.orchestration.progress import checkpoint
 from app.orchestration.state import AgentState
 from app.orchestration.workflow import graph
 from app.query_engine.builder import QueryBuildError
 from app.query_engine.validator import SQLValidationError
 from app.repositories.conversation_repository import (
+    ConversationConflictError,
+    get_completed_response,
     get_conversation,
     get_conversation_messages,
     get_latest_query_plan,
@@ -95,9 +98,11 @@ class ChatService:
     def chat(
         self,
         request: ChatRequest,
-        *,owner_id: str,
+        *,
+        owner_id: str,
     ) -> ChatResponse:
 
+        checkpoint("context")
         history: list[dict[str, str]] = []
         previous_plan = None
         previous_forecast = None
@@ -114,6 +119,20 @@ class ChatService:
                 )
                 if conversation is None:
                     raise ConversationNotFoundError("Conversation not found.")
+
+                if request.client_request_id is not None:
+                    completed = get_completed_response(
+                        session,
+                        request.conversation_id,
+                        request.client_request_id,
+                        owner_id=owner_id,
+                    )
+                    if completed is not None:
+                        if completed.question != request.question:
+                            raise ConversationConflictError(
+                                "This request ID was used for a different question."
+                            )
+                        return completed
 
                 expected_updated_at = conversation.updated_at
 
@@ -177,6 +196,7 @@ class ChatService:
             "Advanced multi-agent workflow started"
         )
 
+        checkpoint()
         resolved_question = resolve_question(
             question=request.question,
             history=history,
@@ -191,6 +211,7 @@ class ChatService:
         # Execute LangGraph workflow
         try:
 
+            checkpoint("routing")
             result = graph.invoke(initial_state)
 
         except (
@@ -293,6 +314,7 @@ class ChatService:
                 "Forecast data returned by a non-forecast agent."
             )
 
+        checkpoint()
         insights = []
         if analytics is not None and selected_agent != "forecast":
             insights = generate_insights(analytics)
@@ -325,14 +347,16 @@ class ChatService:
             forecast_decision=forecast_decision,
             forecast=forecast_result,
             conversation_id=request.conversation_id,
+            client_request_id=request.client_request_id,
             insights=insights,
             recommendations=recommendations,
         )
 
         if request.conversation_id is not None:
+            checkpoint("saving")
             try:
                 with session_factory.begin() as session:
-                    save_exchange(
+                    _, assistant = save_exchange(
                         session=session,
                         conversation_id=request.conversation_id,
                         question=request.question,
@@ -351,6 +375,9 @@ class ChatService:
                         expected_updated_at=expected_updated_at,
                         response_payload=response.model_dump(mode="json"),
                     )
+                    response.message_id = assistant.id
+                    # A stop while acquiring the row lock or flushing rolls back both messages.
+                    checkpoint()
             except LookupError as exc:
                 raise ConversationNotFoundError("Conversation not found.") from exc
 
@@ -360,6 +387,7 @@ class ChatService:
                 response.status,
             )
         else:
+            checkpoint()
             store_cached_response(request.question, response)
 
         return response

@@ -1,21 +1,21 @@
 """Integration tests for the running FastAPI backend."""
 
 import os
-
 from decimal import Decimal
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from fastapi import HTTPException
-
-from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import text, update
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.api.V1.health import readiness_check
 from app.database.connection import get_engine
-
+from app.database.models import Conversation, Message
+from app.database.session import get_session_factory
+from app.repositories.conversation_repository import save_exchange
 
 BASE_URL = os.getenv(
     "BI_TEST_BASE_URL",
@@ -105,6 +105,9 @@ def test_api_contract(client):
     assert "get" in paths[
         "/api/v1/conversations/{conversation_id}/messages"
     ]
+    assert "put" in paths[
+        "/api/v1/conversations/{conversation_id}/messages/{message_id}/feedback"
+    ]
 
 
 def test_authenticated_metric_catalog(client):
@@ -180,6 +183,105 @@ def test_create_conversation(client):
     )
 
     assert messages == []
+
+
+@pytest.fixture
+def saved_exchange(client):
+    """Seed an isolated exchange without contacting a model or warehouse."""
+    conversation_id = UUID(create_test_conversation(client))
+    question = "How much revenue?"
+    answer = "Which year should I use?"
+    with get_session_factory().begin() as session:
+        conversation = session.get(Conversation, conversation_id)
+        assert conversation is not None
+        user, assistant = save_exchange(
+            session,
+            conversation_id,
+            question,
+            answer,
+            owner_id=conversation.owner_id,
+            expected_updated_at=conversation.updated_at,
+            response_payload={
+                "conversation_id": str(conversation_id),
+                "client_request_id": str(uuid4()),
+                "status": "clarification",
+                "question": question,
+                "answer": answer,
+                "selected_agent": "sales",
+                "routing_reason": "Revenue question",
+                "planning_decision": {"status": "clarification", "plan": None, "message": answer},
+            },
+        )
+        return conversation_id, user.id, assistant.id
+
+
+def test_retry_returns_the_stored_response_and_rejects_a_changed_question(client, saved_exchange):
+    conversation_id, _, _ = saved_exchange
+    messages = get_messages(client, conversation_id)
+    expected = messages[-1]["response_payload"]
+    request = {key: expected[key] for key in ("question", "conversation_id", "client_request_id")}
+    response = client.post("/api/v1/chat", json=request)
+    assert response.status_code == 200
+    assert response.json() == expected
+    conflict = client.post("/api/v1/chat", json={**request, "question": "What about 2010?"})
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["code"] == "CONVERSATION_CONFLICT"
+    assert get_messages(client, conversation_id) == messages
+
+
+def test_answer_feedback_persists_without_reordering(client, saved_exchange):
+    conversation_id, _, assistant_id = saved_exchange
+    path = f"/api/v1/conversations/{conversation_id}"
+    before = client.get(path).json()["updated_at"]
+    user, answer = get_messages(client, conversation_id)
+    assert user["rating"] is answer["rating"] is None
+    assert answer["response_payload"]["message_id"] == answer["id"] == str(assistant_id)
+
+    for rating in ("up", "up", "down", None):
+        response = client.put(f"{path}/messages/{assistant_id}/feedback", json={"rating": rating})
+        assert response.status_code == 200
+        assert response.json() == {"rating": rating}
+        assert get_messages(client, conversation_id) == [user, {**answer, "rating": rating}]
+        assert client.get(path).json()["updated_at"] == before
+
+
+def test_answer_feedback_requires_an_owned_assistant_message(client, saved_exchange):
+    conversation_id, user_id, assistant_id = saved_exchange
+    other_id = create_test_conversation(client)
+    body = {"rating": "up"}
+    path = f"/api/v1/conversations/{conversation_id}/messages/{assistant_id}/feedback"
+    for invalid in ({}, {"rating": "other"}, {"rating": True}, {"rating": "up", "owner_id": "a"}):
+        assert client.put(path, json=invalid).status_code == 422
+
+    for chat, message in (
+        (conversation_id, user_id),
+        (conversation_id, uuid4()),
+        (other_id, assistant_id),
+        (uuid4(), assistant_id),
+    ):
+        url = f"/api/v1/conversations/{chat}/messages/{message}/feedback"
+        assert client.put(url, json=body).status_code == 404
+    assert all(item["rating"] is None for item in get_messages(client, conversation_id))
+
+
+def test_answer_feedback_is_private(client, saved_exchange):
+    second_key = os.getenv("BI_TEST_SECOND_API_KEY")
+    if not second_key:
+        pytest.skip("Second independent API key required.")
+    conversation_id, _, assistant_id = saved_exchange
+    path = f"/api/v1/conversations/{conversation_id}/messages/{assistant_id}/feedback"
+    assert client.put(path, json={"rating": "up"}).status_code == 200
+    response = client.put(path, headers={"X-API-Key": second_key}, json={"rating": None})
+    assert response.status_code == 404
+    assert get_messages(client, conversation_id)[-1]["rating"] == "up"
+
+
+def test_rating_constraint_rejects_invalid_writes(saved_exchange):
+    _, user_id, assistant_id = saved_exchange
+    for message_id, rating in ((user_id, "up"), (assistant_id, "bad")):
+        statement = update(Message).where(Message.id == message_id).values(rating=rating)
+        with get_engine().connect() as connection, pytest.raises(IntegrityError):
+            connection.execute(statement)
 
 
 @pytest.mark.skipif(
@@ -258,6 +360,7 @@ def test_chat_history_persistence(client):
     )
 
     assert assistant_message["content"] == payload["answer"]
+    assert payload["message_id"] == assistant_message["id"] == stored_payload["message_id"]
 
 @pytest.mark.parametrize(
     "headers",
@@ -282,6 +385,10 @@ def test_missing_or_invalid_api_key(client, headers):
     ) as unauthorized_client:
 
         assert unauthorized_client.get("/api/v1/analytics/metrics").status_code == 401
+        assert unauthorized_client.put(
+            f"/api/v1/conversations/{conversation_id}/messages/{uuid4()}/feedback",
+            json={"rating": "up"},
+        ).status_code == 401
 
         # An unknown metric keeps this test offline even if authentication regresses.
         query = unauthorized_client.post(
@@ -356,3 +463,11 @@ def test_cross_user_conversation_isolation(client):
         )
 
         assert response.status_code in (403, 404)
+
+        stream = client_b.post(
+            "/api/v1/chat/stream",
+            json={"question": "What was net revenue in 2011?", "conversation_id": conversation_a},
+        )
+        assert "event: error" in stream.text and "CONVERSATION_NOT_FOUND" in stream.text
+        assert "event: result" not in stream.text and "querying" not in stream.text
+        assert get_messages(client, conversation_a) == []

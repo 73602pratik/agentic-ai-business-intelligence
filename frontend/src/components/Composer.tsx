@@ -5,16 +5,17 @@ interface Props {
   followup: boolean;
   pending: boolean;
   disabled: boolean;
+  initialQuestion: string;
   onSend: (value: string) => void;
   onData: () => void;
   onStop: () => void;
 }
 
 export const Composer = forwardRef<HTMLTextAreaElement, Props>(function Composer(
-  { followup, pending, disabled, onSend, onData, onStop },
+  { followup, pending, disabled, initialQuestion, onSend, onData, onStop },
   ref,
 ) {
-  const [question, setQuestion] = useState('');
+  const [question, setQuestion] = useState(initialQuestion);
   function send() {
     if (!question.trim() || pending || disabled) return;
     onSend(question.trim());

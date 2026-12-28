@@ -1,23 +1,24 @@
 from uuid import UUID
-from fastapi import (APIRouter,HTTPException,Query,status,Depends)
-from app.security.auth import get_current_user
-from app.database.session import get_session_factory
 
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from app.database.session import get_session_factory
 from app.repositories.conversation_repository import (
     create_conversation,
     get_conversation,
-    list_conversations,
     get_conversation_messages,
+    list_conversations,
+    set_message_rating,
 )
-
 from app.schemas.conversation import (
     ConversationCreate,
-    ConversationResponse,
     ConversationListResponse,
-    MessageResponse,
+    ConversationResponse,
+    MessageFeedback,
     MessageListResponse,
+    MessageResponse,
 )
-
+from app.security.auth import get_current_user
 
 router = APIRouter(
     prefix="/conversations",
@@ -187,3 +188,25 @@ def get_messages_endpoint(
         messages=results,
         count=len(results),
     )
+
+
+@router.put(
+    "/{conversation_id}/messages/{message_id}/feedback",
+    response_model=MessageFeedback,
+)
+def set_message_feedback_endpoint(
+    conversation_id: UUID,
+    message_id: UUID,
+    request: MessageFeedback,
+    owner_id: str = Depends(get_current_user),
+) -> MessageFeedback:
+    """Rate an answer in your own conversation. Send a null rating to clear feedback."""
+    with get_session_factory().begin() as session:
+        if not set_message_rating(
+            session, conversation_id, message_id, request.rating, owner_id=owner_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "MESSAGE_NOT_FOUND", "message": "Message not found."},
+            )
+    return request

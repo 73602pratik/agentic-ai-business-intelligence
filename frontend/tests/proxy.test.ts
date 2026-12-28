@@ -37,9 +37,10 @@ function req(
   });
 }
 
-function call(route: string, cookie: string, data?: unknown) {
-  const request = req('/api/v1/' + route, { data, cookie });
+function call(route: string, cookie: string, data?: unknown, method?: string) {
+  const request = req('/api/v1/' + route, { data, cookie, method });
   const params = Promise.resolve({ path: route.split('?')[0].split('/') });
+  if (method === 'PUT') return proxy.PUT(request, { params });
   return data ? proxy.POST(request, { params }) : proxy.GET(request, { params });
 }
 
@@ -196,4 +197,109 @@ test('repeated failures temporarily throttle only the affected account', async (
   const now = Date.now();
   t.mock.method(Date, 'now', () => now + 61_000);
   await login('user_a');
+});
+
+const thread = '69ac294c-c02a-4634-b9c4-331d647eca79';
+const message = '4109a58a-2f55-4053-8692-efdd272634aa';
+const feedback = `conversations/${thread}/messages/${message}/feedback`;
+
+test('only the signed-in account can PUT a single valid rating to a message', async (t) => {
+  const fetch = mockBackend(t);
+  const cookie = await login('user_b');
+  const up = { rating: 'up' };
+  assert.equal((await call(feedback, '', up, 'PUT')).status, 401);
+  const otherOrigin = req('/api/v1/' + feedback, {
+    from: 'https://elsewhere.example',
+    data: up,
+    method: 'PUT',
+    cookie,
+  });
+  const params = Promise.resolve({ path: feedback.split('/') });
+  assert.equal((await proxy.PUT(otherOrigin, { params })).status, 403);
+  assert.equal((await call(feedback, cookie, up)).status, 404);
+  assert.equal((await call(feedback, cookie)).status, 404);
+  assert.equal((await call('chat', cookie, up, 'PUT')).status, 404);
+  for (const id of [thread, message]) {
+    assert.equal((await call(feedback.replace(id, 'invalid'), cookie, up, 'PUT')).status, 404);
+  }
+  assert.equal((await call(feedback + '?limit=1', cookie, up, 'PUT')).status, 422);
+  for (const data of [{}, { rating: 'maybe' }, { rating: false }, { ...up, owner_id: 'user_a' }]) {
+    assert.equal((await call(feedback, cookie, data, 'PUT')).status, 422);
+  }
+  assert.equal(fetch.mock.callCount(), 1);
+  for (const rating of ['up', 'down', null]) {
+    fetch.mock.mockImplementation(async () => Response.json({ rating }));
+    const result = await call(feedback, cookie, { rating }, 'PUT');
+    assert.deepEqual(await result.json(), { rating });
+    const [url, options] = fetch.mock.calls.at(-1)!.arguments;
+    assert.equal(url, api + '/api/v1/' + feedback);
+    assert.equal(options?.method, 'PUT');
+    assert.equal(options?.body, JSON.stringify({ rating }));
+    assert.equal(new Headers(options?.headers).get('x-api-key'), process.env.BI_API_KEY_USER_B);
+  }
+});
+
+test('chat relays progress before completion and cancels the upstream body on disconnect', async (t) => {
+  const fetch = mockBackend(t);
+  const cookie = await login('user_a');
+  const data = { question: 'Revenue in 2011?', conversation_id: thread };
+  assert.equal((await call('chat/stream', '', data)).status, 401);
+  assert.equal((await call('chat/stream', cookie)).status, 404);
+  assert.equal(fetch.mock.callCount(), 1);
+  const first = 'event: progress\ndata: {"stage":"routing"}\n\n';
+  const cancel = t.mock.fn();
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(first));
+    },
+    cancel,
+  });
+  fetch.mock.mockImplementation(
+    async () =>
+      new Response(body, {
+        headers: { 'content-type': 'text/event-stream', 'set-cookie': 'private', 'x-request-id': '123' },
+      }),
+  );
+  const disconnect = new AbortController();
+  const request = new NextRequest(origin + '/api/v1/chat/stream', {
+    method: 'POST',
+    headers: { cookie, origin, 'content-type': 'application/json' },
+    body: JSON.stringify(data),
+    signal: disconnect.signal,
+  });
+  const result = await proxy.POST(request, { params: Promise.resolve({ path: ['chat', 'stream'] }) });
+  const [url, options] = fetch.mock.calls[1].arguments;
+  assert.equal(url, api + '/api/v1/chat/stream');
+  assert.equal(options?.body, JSON.stringify(data));
+  assert.equal(new Headers(options?.headers).get('x-api-key'), process.env.BI_API_KEY_USER_A);
+  assert.equal(result.headers.get('x-request-id'), '123');
+  assert.equal(result.headers.get('set-cookie'), null);
+  assert.equal(result.headers.get('x-accel-buffering'), 'no');
+  assert.match(result.headers.get('content-type')!, /^text\/event-stream/);
+  assert.match(result.headers.get('cache-control')!, /no-store/);
+  const reader = result.body!.getReader();
+  assert.equal(new TextDecoder().decode((await reader.read()).value), first);
+  disconnect.abort();
+  await assert.rejects(reader.read(), { name: 'AbortError' });
+  assert.equal(options?.signal?.aborted, true);
+  assert.equal(cancel.mock.callCount(), 1);
+});
+
+test('stream startup rejects unexpected content and redacts HTTP errors', async (t) => {
+  const fetch = mockBackend(t);
+  const cookie = await login('user_a');
+  const data = { question: 'Revenue in 2011?' };
+  fetch.mock.mockImplementation(async () => new Response('private upstream body'));
+  const invalid = await call('chat/stream', cookie, data);
+  assert.equal(invalid.status, 502);
+  assert.doesNotMatch(await invalid.text(), /private/);
+  fetch.mock.mockImplementation(async () =>
+    Response.json(
+      { detail: { code: 'CONVERSATION_NOT_FOUND', message: 'private upstream body' } },
+      { status: 404 },
+    ),
+  );
+  const missing = await call('chat/stream', cookie, data);
+  assert.equal(missing.status, 404);
+  assert.doesNotMatch(await missing.text(), /private/);
 });

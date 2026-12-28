@@ -13,16 +13,13 @@ from sqlalchemy import (
     Uuid,
     func,
 )
-
 from sqlalchemy.dialects.postgresql import JSONB
-
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
     mapped_column,
     relationship,
 )
-
 
 # ======================================
 # BASE MODEL
@@ -92,6 +89,11 @@ class Message(Base):
             name="ck_messages_role",
         ),
 
+        CheckConstraint(
+            "rating IS NULL OR (role = 'assistant' AND rating IN ('up', 'down'))",
+            name="ck_messages_assistant_rating",
+        ),
+
         Index(
             "ix_messages_conversation_created_at",
             "conversation_id",
@@ -123,6 +125,8 @@ class Message(Base):
         Text,
         nullable=False,
     )
+
+    rating: Mapped[str | None] = mapped_column(String(4), nullable=True)
 
     query_plan: Mapped[dict[str, Any] | None] = (
         mapped_column(

@@ -1,5 +1,122 @@
 import { expect, test } from '@playwright/test';
 
+test('demo answer feedback survives a reload and can be changed or cleared', async ({ page }, info) => {
+  await page.goto('/');
+  const helpful = page.getByRole('button', { name: 'Helpful', exact: true });
+  const unhelpful = page.getByRole('button', { name: 'Not helpful', exact: true });
+  await helpful.click();
+  await expect(helpful).toHaveAttribute('aria-pressed', 'true');
+  await page.reload();
+  await expect(helpful).toHaveAttribute('aria-pressed', 'true');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await unhelpful.click();
+  await expect(helpful).toHaveAttribute('aria-pressed', 'false');
+  await expect(unhelpful).toHaveAttribute('aria-pressed', 'true');
+  await expect(unhelpful).toBeInViewport();
+  await page.screenshot({ path: info.outputPath('feedback-mobile.png') });
+  await unhelpful.click();
+  await expect(unhelpful).toHaveAttribute('aria-pressed', 'false');
+  await page.reload();
+  await expect(unhelpful).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('interrupted chat checks history before retrying and finds a late answer', async ({ page }) => {
+  const question = 'Show net revenue in 2011.';
+  const id = 'ac451149-f925-4776-9925-af8ce4023287';
+  const answerId = 'dc38a882-ae1c-43d9-8d7b-d797ff30ef3d';
+  const now = new Date().toISOString();
+  const chat = { id, title: question, created_at: now, updated_at: now };
+  const pair = [
+    { id: 'question', role: 'user', content: question, created_at: now },
+    {
+      id: answerId,
+      role: 'assistant',
+      content: 'Saved answer',
+      created_at: now,
+      response_payload: { message_id: answerId, question, client_request_id: '' },
+    },
+  ];
+  let attempts = 0;
+  let saved = false;
+  await page.route('**/api/session', (route) =>
+    route.fulfill({ json: { configured: true, user: 'user_a' } }),
+  );
+  await page.route('**/api/v1/conversations?limit=100', (route) =>
+    route.fulfill({ json: { conversations: [] } }),
+  );
+  await page.route('**/api/v1/conversations', (route) => route.fulfill({ status: 201, json: chat }));
+  await page.route('**/messages?limit=100', (route) =>
+    route.fulfill({ json: { messages: saved ? pair : [] } }),
+  );
+  await page.route('**/api/v1/chat/stream', (route) => {
+    attempts++;
+    const requestId = route.request().postDataJSON().client_request_id;
+    expect(requestId).toMatch(/^[0-9a-f-]{36}$/);
+    pair[1].response_payload!.client_request_id = requestId;
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'event: progress\ndata: {"stage":"querying"}\n\n',
+    });
+  });
+  await page.goto('/');
+  await page.getByLabel('Ask a question').fill(question);
+  await page.getByRole('button', { name: 'Send question' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: /interrupted/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit question' })).toBeVisible();
+  saved = true;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByText('Saved answer', { exact: true })).toBeVisible();
+  await expect(page.locator('.question')).toHaveCount(1);
+  expect(attempts).toBe(1);
+});
+
+test('stop preserves a draft and retry sends the original request ID', async ({ page }) => {
+  const question = 'Show repeat customers in 2011.';
+  const id = 'ac451149-f925-4776-9925-af8ce4023287';
+  const now = new Date().toISOString();
+  const chat = { id, title: question, created_at: now, updated_at: now };
+  const requests: string[] = [];
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const draft = page.getByLabel('Ask a question');
+  await page.route('**/api/session', (route) =>
+    route.fulfill({ json: { configured: true, user: 'user_a' } }),
+  );
+  await page.route('**/api/v1/conversations?limit=100', (route) =>
+    route.fulfill({ json: { conversations: [chat] } }),
+  );
+  await page.route('**/messages?limit=100', (route) => route.fulfill({ json: { messages: [] } }));
+  await page.route('**/api/v1/chat/stream', (route) => {
+    const body = route.request().postDataJSON();
+    requests.push(body.client_request_id);
+    if (requests.length === 1) return; // Keep the first request open until the user stops it.
+    const result = {
+      ...body,
+      message_id: 'dc38a882-ae1c-43d9-8d7b-d797ff30ef3d',
+      status: 'success',
+      answer: 'Recovered reply',
+      selected_agent: 'customer',
+      routing_reason: 'Customer question',
+    };
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'event: result\ndata: ' + JSON.stringify(result) + '\n\n',
+    });
+  });
+  await page.goto('/');
+  await page.getByTitle(question, { exact: true }).first().click();
+  await draft.fill(question);
+  await button('Send question').click();
+  await expect.poll(() => requests.length).toBe(1);
+  await draft.fill('What about 2010?');
+  await button('Stop waiting').click();
+  await button('Try again').click();
+  await expect(page.getByText('Recovered reply', { exact: true })).toBeVisible();
+  expect(requests[0]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(requests).toEqual([requests[0], requests[0]]);
+  await expect(draft).toHaveValue('What about 2010?');
+  await expect(page.locator('.question')).toHaveCount(1);
+});
+
 test('demo chart, SQL, table, CSV, chat bookmarks and a contextual question', async ({
   page,
 }, testInfo) => {

@@ -6,6 +6,8 @@ Ask questions about retail sales, products and customers. Inspect the result as 
 
 **Try it** — Ask “Show monthly net revenue from January to November 2011.” Then ask “What about 2010?” Each result should cover the same eleven months. The Online Retail II dataset ends on 9 December 2011, so December is incomplete.
 
+Live chat shows progress as Meridian plans a query, runs it and saves the answer. Choose **Stop waiting** to request cancellation. If the connection drops, **Try again** checks for a saved answer first. Rate any answer with **Helpful** or **Not helpful** and select the same rating again to clear it. Live feedback stays with the conversation. Demo feedback stays in this browser.
+
 ## Customer analytics
 
 Choose **New chat → Customer segments** to explore recency, frequency and monetary value (RFM). The **Metric explorer** also offers seven customer measures alongside unique purchasing customers. Both views count known customers with at least one sale in the selected period. Separate lines on one invoice count as one purchase. Cancellation credits reduce net spend without adding purchases or resetting recency.

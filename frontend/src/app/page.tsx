@@ -21,6 +21,19 @@ import { welcomeExamples, readLocal, writeLocal, suggestions } from '@/lib/conve
 import type { Session } from '@/lib/types';
 import { useChats } from '@/lib/useChats';
 
+const progress: Record<string, string> = {
+  connecting: 'Connecting to Meridian…',
+  checking: 'Checking for a saved answer…',
+  context: 'Reading conversation…',
+  routing: 'Choosing an agent…',
+  planning: 'Planning analysis…',
+  validating: 'Validating the query…',
+  querying: 'Querying the warehouse…',
+  forecasting: 'Building the forecast…',
+  composing: 'Preparing the answer…',
+  saving: 'Saving the answer…',
+};
+
 export default function Page() {
   const [session, setSession] = useState<Session | null>(null);
   const [problem, error] = useState('');
@@ -108,7 +121,7 @@ function Workspace({
   const last = messages.at(-1);
   const viewport = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const [composerId, reset] = useState(0);
+  const [composer, resetComposer] = useState({ id: 0, question: '' });
 
   function close() {
     open(null);
@@ -130,12 +143,20 @@ function Workspace({
     (id: string) => {
       drawer(false);
       open(null);
-      reset((n) => n + 1);
+      resetComposer((prev) => ({ id: prev.id + 1, question: '' }));
       void select(id);
       if (!id) requestAnimationFrame(() => input.current?.focus());
     },
     [select],
   );
+  function edit(question: string) {
+    if (input.current?.value.trim()) {
+      setToast('Finish your draft before editing this question.');
+    } else {
+      resetComposer((prev) => ({ id: prev.id + 1, question }));
+    }
+    requestAnimationFrame(() => input.current?.focus());
+  }
   function ask(question: string) {
     close();
     drawer(false);
@@ -166,8 +187,9 @@ function Workspace({
     const view = viewport.current;
     if (!view) return;
     const turn = Array.from(view.querySelectorAll<HTMLElement>('.question')).at(-1);
-    view.scrollTop = pending ? view.scrollHeight : messages.length > 2 && turn ? turn.offsetTop - 14 : 0;
-  }, [messages, pending, loading]);
+    view.scrollTop =
+      pending || chat.error ? view.scrollHeight : messages.length > 2 && turn ? turn.offsetTop - 14 : 0;
+  }, [last?.id, messages.length, pending, loading, chat.error]);
 
   const shared = { current, open, saved, onSave };
   const sidebar = (
@@ -183,7 +205,7 @@ function Workspace({
       reload={() => void chat.load()}
     />
   );
-  const disabled = loading || busy || chat.reloadNeeded;
+  const disabled = !!loading || busy || chat.reloadNeeded;
   const ready = !disabled && !pending;
   const visible = !!(messages.length || pending || chat.error);
   return (
@@ -204,10 +226,11 @@ function Workspace({
             {notice} · Dismiss
           </button>
         )}
-        <div className="timeline" ref={viewport} aria-busy={loading || busy}>
+        <div className="timeline" ref={viewport} aria-busy={!!loading || busy}>
           {loading || busy ? (
-            <div className="boot">
-              <span className="spinner" aria-label="Loading chat" role="status" />
+            <div className="boot" role="status">
+              <span className="spinner" aria-hidden />
+              <span className="fine">{loading || 'Loading chat…'}</span>
             </div>
           ) : !visible ? (
             <Welcome ask={ask} start={() => open('metrics')} />
@@ -218,31 +241,40 @@ function Workspace({
                 m.role === 'user' ? (
                   <UserQuestion key={m.id} text={m.content} />
                 ) : (
-                  <Answer message={m} live={live} key={m.id} />
+                  <Answer message={m} live={live} onRate={chat.rate} key={m.id} />
                 ),
               )}
               {pending && (
                 <>
                   <UserQuestion text={pending} />
-                  <div className="assistant items-center" role="status">
+                  <div className="assistant items-center" role="status" aria-atomic="true">
                     <AssistantMark />
-                    <span className="thinking">Analysing your question…</span>
+                    <span className="thinking">
+                      {live && Object.hasOwn(progress, chat.stage)
+                        ? progress[chat.stage]
+                        : 'Analysing your question…'}
+                    </span>
                   </div>
                 </>
               )}
+              {chat.failed && <UserQuestion text={chat.failed} />}
               {chat.error && (
                 <div className="error-box" role="alert">
-                  {chat.failed && <p className="mb-1 text-slate-800">{chat.failed}</p>}
                   {chat.error}
                   {chat.reloadNeeded && current ? (
-                    <button className="text-link" onClick={() => navigate(current.id)}>
+                    <button className="text-link" onClick={() => void select(current.id)}>
                       Reopen chat
                     </button>
                   ) : (
                     chat.failed && (
-                      <button className="text-link" onClick={() => ask(chat.failed)}>
-                        Try again
-                      </button>
+                      <div className="flex flex-wrap gap-x-4">
+                        <button className="text-link" onClick={() => ask(chat.failed!)}>
+                          Try again
+                        </button>
+                        <button className="text-link" onClick={() => edit(chat.failed!)}>
+                          Edit question
+                        </button>
+                      </div>
                     )
                   )}
                 </div>
@@ -261,8 +293,9 @@ function Workspace({
           )}
         </div>
         <Composer
-          key={composerId}
+          key={composer.id}
           ref={input}
+          initialQuestion={composer.question}
           followup={visible}
           pending={!!pending}
           disabled={disabled}

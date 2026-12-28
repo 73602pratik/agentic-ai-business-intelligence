@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { ChevronDown, Lightbulb, Route } from 'lucide-react';
-import type { Message } from '@/lib/types';
+import { ChevronDown, Lightbulb, Route, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { describeError } from '@/lib/api';
+import type { Message, Rating } from '@/lib/types';
 import { humanize, monthlySummary, segmentSummary } from '@/lib/format';
 import { CopyButton, Highlight, Spark, Modal } from './UI';
 import { Result, Warning } from './Result';
@@ -12,9 +13,34 @@ export function AssistantMark() {
     </span>
   );
 }
-export function Answer({ message, live }: { message: Message; live: boolean }) {
+
+type AnswerProps = {
+  message: Message;
+  live: boolean;
+  onRate: (id: string, rating: Rating) => Promise<void>;
+};
+
+const feedback = [
+  { rating: 'up', label: 'Helpful', Icon: ThumbsUp },
+  { rating: 'down', label: 'Not helpful', Icon: ThumbsDown },
+] as const;
+
+export function Answer({ message, live, onRate }: AnswerProps) {
   const [details, setDetails] = useState(false);
   const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [ratingError, setRatingError] = useState('');
+  async function rate(rating: Rating) {
+    setSaving(true);
+    setRatingError('');
+    try {
+      await onRate(message.id, rating);
+    } catch (e) {
+      setRatingError('Feedback could not be saved. ' + describeError(e));
+    } finally {
+      setSaving(false);
+    }
+  }
   const result = message.response_payload;
   const data = result?.analytics ?? message.analytics_result;
   const agent = result?.selected_agent;
@@ -77,7 +103,32 @@ export function Answer({ message, live }: { message: Message; live: boolean }) {
               <Route size={16} />
             </button>
           )}
+          {(!live || !message.localOnly) && (
+            <div role="group" aria-label="Rate this answer" aria-busy={saving} className="feedback">
+              {feedback.map(({ rating, label, Icon }) => {
+                const selected = message.rating === rating;
+                return (
+                  <button
+                    key={rating}
+                    className="icon-btn"
+                    aria-label={label}
+                    title={selected ? 'Clear rating' : label}
+                    aria-pressed={selected}
+                    disabled={saving}
+                    onClick={() => void rate(selected ? null : rating)}
+                  >
+                    <Icon size={16} fill={selected ? 'currentColor' : 'none'} />
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
+        {ratingError && (
+          <p className="error-text mt-1 text-sm" role="alert">
+            {ratingError}
+          </p>
+        )}
         {open && (
           <section className="insights">
             {result?.insights?.map((item, i) => (
