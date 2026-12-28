@@ -11,7 +11,9 @@ Open [Meridian](http://127.0.0.1:3000). The first conversation uses local, preco
 * **Chart**, **Table** and **SQL** show the same result. Switch between line and bar charts, expand the result, sort rows or download the returned data. Forecast tables separate actual values from estimates.
 * **Key insights** expands the service's findings and recommendations. Select the agent name for the interpreted question, plan, date window, result count, cache state and query duration.
 * **Metric explorer** sends a structured request for a selected metric and period. In live mode, click **Run query** to use the warehouse. **Ask in chat** sends the question into the active conversation.
-* Press Ctrl+K to search, Enter to send and Shift+Enter for a new line. Stopping a request ends the browser wait. Reopen the conversation to see whether the backend completed it.
+* Live questions show the current step, including when the warehouse is running. **Stop waiting** closes the stream and requests cancellation. Work already in progress can finish. The app checks for a saved answer after an interruption and again before **Try again**. Use **Edit question** to change the prompt.
+* Choose **Helpful** or **Not helpful** below an answer. Select the same rating again to clear it. Your live ratings are stored with the conversation. Demo ratings stay in the current browser.
+* Press Ctrl+K to search, Enter to send and Shift+Enter for a new line.
 
 ## Start both services
 
@@ -72,6 +74,8 @@ BI_TARGET=production BI_LIVE_BROWSER=1 npm run test:e2e
 ```
 
 For Phase 24, run `npm run check:live -- --customers` against the local stack. This includes the standard live queries and saved conversation, then compares the repeat rate, January–November retention, RFM counts and top five customer values with the local aggregates. These checks can incur Databricks charges. Use `--ready` alone to check authentication, storage and the expanded catalog without starting the warehouse. The local checks and browser tests respect `PORT` when an alternate Next.js server is running.
+
+To check streaming and feedback against the local warehouse connection, run `BI_LIVE_BROWSER=stream npm run test:e2e -- --grep "stream an answer"`. This optional test creates one saved conversation, queries 2011 repeat customers, checks the result of 2,717, reloads the rating and then clears it. It can incur Databricks charges.
 
 The timing table shows the full HTTP round trip, FastAPI processing and the warehouse portion of chat queries, in milliseconds. The durations overlap. A dash indicates an unavailable measurement. The expected 404 for the other account confirms isolation. A failed step exits with a nonzero status.
 

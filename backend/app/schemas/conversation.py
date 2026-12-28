@@ -1,14 +1,17 @@
+import json
+import logging
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
+
 from pydantic import (
-    field_validator,
-    ValidationError,
     BaseModel,
     ConfigDict,
-    Field,)
-import json
-import logging
+    Field,
+    ValidationError,
+    field_validator,
+)
+
 from app.schemas.analytics import ChatResponse
 
 logger = logging.getLogger(__name__)
@@ -54,6 +57,17 @@ class ConversationResponse(BaseModel):
 # MESSAGE RESPONSE
 # ======================================
 
+Rating = Literal["up", "down"] | None
+
+
+class MessageFeedback(BaseModel):
+    """Set the answer rating, or explicitly clear it with null."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    rating: Rating
+
+
 class MessageResponse(BaseModel):
 
     model_config = ConfigDict(
@@ -67,6 +81,8 @@ class MessageResponse(BaseModel):
     role: Literal["user", "assistant"]
 
     content: str
+
+    rating: Rating = None
 
     query_plan: dict[str, Any] | None = None
 

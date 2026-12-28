@@ -36,7 +36,7 @@ def readiness_check() -> dict[str, str]:
             # Bound waits on migration locks for this transaction only.
             connection.exec_driver_sql("SET LOCAL statement_timeout = '1s'")
             connection.exec_driver_sql(
-                "SELECT c.owner_id, m.response_payload FROM conversations AS c "
+                "SELECT c.owner_id, m.response_payload, m.rating FROM conversations AS c "
                 "JOIN messages AS m ON m.conversation_id = c.id LIMIT 0"
             )
     except (SQLAlchemyError, ValueError):

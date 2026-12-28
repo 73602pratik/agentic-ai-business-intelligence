@@ -49,6 +49,18 @@ Use [OpenAPI docs](http://127.0.0.1:8000/docs) when running locally. The metric 
 
 The direct API offers two probes without an account key. `GET /api/v1/health` checks the process. `GET /api/v1/health/ready` also checks PostgreSQL and the columns used for conversation ownership and saved responses. It returns HTTP 503 if the database or schema is unavailable. Neither probe calls Databricks. Match `X-Request-ID` to the backend timing log to see the route template, status and duration.
 
+### Streaming chat and feedback
+
+Apply `uv run alembic upgrade head` before upgrading an existing server. Revision `6a17edf3dc81` adds a nullable rating to messages. Existing answers start unrated.
+
+Both `POST /api/v1/chat` and `POST /api/v1/chat/stream` accept a JSON question and an optional conversation ID. With a conversation, include a fresh `client_request_id` UUID for each new question. Use the same UUID and question when retrying an interrupted submission so the service can return an already saved answer. Reusing that UUID for a different question in the same conversation produces a conflict.
+
+The streaming route sends server-sent events. Authenticate and check the HTTP status first. Each `progress` event names a workflow stage. Ignore heartbeat comments. A `result` event contains the complete chat response, including the saved assistant's `message_id`. An `error` event ends the stream with a status and code. Disconnecting requests cancellation of the active SQL cursor and stops subsequent work at the next checkpoint. An in-flight model call or database commit may still complete.
+
+Send `PUT /api/v1/conversations/{conversation_id}/messages/{message_id}/feedback` with `{"rating":"up"}`, `{"rating":"down"}` or `{"rating":null}` to clear a rating. Only the conversation owner can rate a saved assistant message. Read the current rating from the message history. Ratings leave conversation order unchanged.
+
+### Tests
+
 From `backend/`, run the default tests without external queries.
 
 ```bash

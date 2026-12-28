@@ -22,7 +22,7 @@ The response shape is `{ configured: boolean, user: "user_a" | "user_b" | null }
 
 - `GET /api/session` reports whether accounts are configured and whether this browser has an unexpired session.
 - `POST /api/session` accepts a JSON object with `username` and `password`. A successful password check triggers a read-only `GET /api/v1/conversations?limit=1` to verify the backend credential. Only the session state returns to the browser.
-- `DELETE /api/session` expires this browser's cookie. The app accepts same-origin mutations with an `Origin` header. Send `Content-Type: application/json` on POST requests.
+- `DELETE /api/session` expires this browser's cookie. The app accepts same-origin mutations with an `Origin` header. Send `Content-Type: application/json` on POST and PUT requests.
 
 Cookies are signed, HttpOnly, SameSite Strict, scoped to `/api` and Secure over HTTPS. They expire in eight hours. Logout removes the browser copy. Rotate either secret to invalidate all outstanding cookies for that account. The local login throttle allows ten failures per account per minute per server process. For public deployment, enforce HTTPS, preserve the external host and scheme at the reverse proxy and use centralized identity and rate limiting.
 
@@ -40,10 +40,14 @@ Every route below requires a session. The server sends only its selected `X-API-
 | GET | `/api/v1/conversations` | List recent threads. |
 | GET | `/api/v1/conversations/{uuid}` | Load thread details. |
 | GET | `/api/v1/conversations/{uuid}/messages` | Read message history. |
+| PUT | `/api/v1/conversations/{uuid}/messages/{message_uuid}/feedback` | Rate a saved assistant answer. Send `{"rating":"up"}`, `{"rating":"down"}` or `{"rating":null}` to clear the rating. The response contains the saved rating. |
 | POST | `/api/v1/chat` | Send a question and its conversation ID. |
+| POST | `/api/v1/chat/stream` | Send the same JSON as `/chat` and receive progress while the answer runs. |
 
-The two list routes accept an optional `limit` from 1 to 100. JSON bodies are capped at 16 KiB. GET requests time out after 15 seconds, POST requests to FastAPI after 120 seconds. Cancelling a browser request aborts the upstream fetch. Work already started in FastAPI may continue.
+The two list routes accept an optional `limit` from 1 to 100. JSON bodies are capped at 16 KiB. GET and PUT requests time out after 15 seconds. POST requests to FastAPI time out after 120 seconds, including time spent streaming.
 
-Errors return `{ detail: { code, message } }`. The proxy passes through `X-Request-ID` and `X-Response-Time-MS` when available. On 401, sign in again. On 409, reload history before resubmitting. Check history before retrying a timed-out message to avoid duplicate submissions.
+The stream uses `text/event-stream`. Each `progress` event contains a JSON object such as `{"stage":"querying"}`. Ignore heartbeat comments. A single `result` event carries the complete chat response, including `message_id` for a saved answer. A terminal `error` event carries only an HTTP status and error code. The browser maps these to a user-facing message. Keep buffering and response transformations disabled for this route on any reverse proxy.
+
+HTTP errors return `{ detail: { code, message } }`. The proxy passes through `X-Request-ID` and `X-Response-Time-MS` when available. On 401, sign in again. Cancelling a browser request aborts the upstream fetch and closes any open stream. The app checks history for the original `client_request_id` UUID before retrying. It reuses that ID for the same interrupted question in the same conversation, so FastAPI can return an answer saved during the retry. Edited questions and intentional repeats after success get a fresh UUID.
 
 Run `npm test` from `frontend/` to exercise the handlers with mocked FastAPI responses and disposable credentials.

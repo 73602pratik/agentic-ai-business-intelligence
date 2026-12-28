@@ -103,6 +103,16 @@ class ChatRequest(BaseModel):
         ],
     )
     conversation_id: UUID | None = None
+    client_request_id: UUID | None = Field(
+        default=None,
+        description="Reuse this ID to retry the same question in a saved conversation.",
+    )
+
+    @model_validator(mode="after")
+    def validate_retry_scope(self) -> "ChatRequest":
+        if self.client_request_id is not None and self.conversation_id is None:
+            raise ValueError("client_request_id requires a conversation_id.")
+        return self
 
 
 
@@ -239,6 +249,8 @@ class ChatResponse(BaseModel):
     cache_hit: bool = False
     cache_age_seconds: float | None = Field(default=None,ge=0,)
     conversation_id: UUID | None = None
+    message_id: UUID | None = None
+    client_request_id: UUID | None = None
     resolved_question: str | None = None
     insights: list[BusinessInsight] = Field(default_factory=list)
     forecast_decision: ForecastPlanningDecision | None = None

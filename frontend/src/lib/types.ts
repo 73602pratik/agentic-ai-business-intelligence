@@ -85,6 +85,8 @@ export interface ChatResponse {
   cache_hit?: boolean;
   cache_age_seconds?: number | null;
   conversation_id?: string | null;
+  client_request_id?: string | null;
+  message_id?: string | null;
   resolved_question?: string | null;
   insights?: BusinessInsight[];
   recommendations?: BusinessRecommendation[];
@@ -98,12 +100,15 @@ export interface Conversation {
   created_at: string;
   updated_at: string;
 }
+export type Rating = 'up' | 'down' | null;
 export interface Message {
   id: string;
+  localOnly?: boolean;
   role: 'assistant' | 'user';
   content: string;
   response_payload?: ChatResponse | null;
   analytics_result?: AdvancedAnalyticsResponse | null;
+  rating?: Rating;
   created_at: string;
 }
 export interface Session {

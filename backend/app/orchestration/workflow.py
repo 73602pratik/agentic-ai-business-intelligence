@@ -21,6 +21,7 @@ from app.services.forecast_service import (
     generate_forecast,
     ForecastPreparationError,
 )
+from app.orchestration.progress import checkpoint
 from app.orchestration.state import (
     AgentState,
     AgentType,
@@ -60,6 +61,8 @@ def route_to_agent(
     state: AgentState,
 ) -> AgentType:
 
+    if state["selected_agent"] != "unsupported":
+        checkpoint("planning")
     return state["selected_agent"]
 
 
@@ -93,6 +96,7 @@ def prepare_advanced_query(
     state: AgentState,
 ) -> AgentState:
 
+    checkpoint("validating")
     logger.info(
         "Advanced SQL preparation node activated"
     )
@@ -133,6 +137,7 @@ def execute_advanced_query(
     state: AgentState,
 ) -> AgentState:
 
+    checkpoint("querying")
     logger.info(
         "Advanced database execution node activated"
     )
@@ -168,6 +173,7 @@ def execute_forecast(
 ) -> AgentState:
     """Generate predictions from validated historical data."""
 
+    checkpoint("forecasting")
     logger.info(
         "Forecast execution node activated"
     )
@@ -477,6 +483,7 @@ def generate_response(
     state: AgentState,
 ) -> AgentState:
 
+    checkpoint("composing")
     logger.info(
         "Advanced response generation activated"
     )

@@ -1,14 +1,15 @@
 
-from datetime import datetime, timezone, timedelta
-from uuid import UUID
+import json
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.database.models import Conversation, Message
-
+from app.schemas.analytics import AdvancedAnalyticsResponse, ChatResponse
 from app.schemas.query_plan import QueryPlan
-from app.schemas.analytics import AdvancedAnalyticsResponse
+
 
 class conversationNotFoundError(Exception):
     """Raised when a conversation is not found in the database."""
@@ -16,7 +17,7 @@ class conversationNotFoundError(Exception):
 
 
 class ConversationConflictError(Exception):
-    """The conversation changed after its context was loaded."""
+    """The conversation changed during processing or a retry changed the question."""
 
 
 # ======================================
@@ -64,6 +65,33 @@ def get_conversation(
         )
 
     return session.scalar(statement)
+
+
+def get_completed_response(
+    session: Session,
+    conversation_id: UUID,
+    client_request_id: UUID,
+    *,
+    owner_id: str,
+) -> ChatResponse | None:
+    """Find the original answer even when it has left the recent context window."""
+    statement = (
+        select(Message.response_payload)
+        .join(Conversation, Message.conversation_id == Conversation.id)
+        .where(
+            Message.conversation_id == conversation_id,
+            Conversation.owner_id == owner_id,
+            Message.role == "assistant",
+            Message.response_payload["client_request_id"].astext == str(client_request_id),
+        )
+        .limit(1)
+    )
+    payload = session.scalar(statement)
+    if payload is None:
+        return None
+    # Strict query plans deserialize their dates from JSON.
+    return ChatResponse.model_validate_json(json.dumps(payload))
+
 
 # ======================================
 # 3. LIST CONVERSATIONS
@@ -125,7 +153,7 @@ def save_exchange(
         raise ConversationConflictError("Conversation changed during processing.")
 
     user_time = max(
-        datetime.now(timezone.utc),
+        datetime.now(UTC),
         conversation.updated_at + timedelta(microseconds=1),
     )
     assistant_time = user_time + timedelta(microseconds=1)
@@ -135,7 +163,9 @@ def save_exchange(
         content=question,
         created_at=user_time,
     )
+    assistant_id = uuid4()
     assistant_message = Message(
+        id=assistant_id,
         conversation_id=conversation_id,
         role="assistant",
         content=answer,
@@ -146,12 +176,40 @@ def save_exchange(
             else None
         ),
         created_at=assistant_time,
-        response_payload=response_payload,
+        response_payload=(
+            {**response_payload, "message_id": str(assistant_id)}
+            if response_payload is not None
+            else None
+        ),
     )
     session.add_all([user_message, assistant_message])
     conversation.updated_at = assistant_time
     session.flush()
     return user_message, assistant_message
+
+
+def set_message_rating(
+    session: Session,
+    conversation_id: UUID,
+    message_id: UUID,
+    rating: str | None,
+    *,
+    owner_id: str,
+) -> bool:
+    """Check ownership and write the rating atomically, leaving chat order unchanged."""
+    statement = (
+        update(Message)
+        .where(
+            Message.id == message_id,
+            Message.role == "assistant",
+            Message.conversation_id == conversation_id,
+            Message.conversation_id == Conversation.id,
+            Conversation.owner_id == owner_id,
+        )
+        .values(rating=rating)
+        .returning(Message.id)
+    )
+    return session.scalar(statement) is not None
 
 
 # ======================================
@@ -224,6 +282,4 @@ def get_latest_query_plan(
     if stored_plan is None:
         return None
 
-    return QueryPlan.model_validate_json(
-        __import__("json").dumps(stored_plan)
-    )
+    return QueryPlan.model_validate_json(json.dumps(stored_plan))
