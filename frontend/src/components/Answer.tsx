@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { ChevronDown, Lightbulb, Route, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { describeError } from '@/lib/api';
 import type { Message, Rating } from '@/lib/types';
@@ -25,7 +25,7 @@ const feedback = [
   { rating: 'down', label: 'Not helpful', Icon: ThumbsDown },
 ] as const;
 
-export function Answer({ message, live, onRate }: AnswerProps) {
+export const Answer = memo(function Answer({ message, live, onRate }: AnswerProps) {
   const [details, setDetails] = useState(false);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -202,4 +202,4 @@ export function Answer({ message, live, onRate }: AnswerProps) {
       )}
     </article>
   );
-}
+});

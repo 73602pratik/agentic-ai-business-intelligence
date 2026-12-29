@@ -150,6 +150,12 @@
 .chart-body {
   padding: 16px 20px 14px;
 }
+.result-card .chart-body[inert] {
+  visibility: hidden;
+  height: 0;
+  overflow: hidden;
+  padding-block: 0;
+}
 .chart-title {
   display: flex;
   align-items: center;

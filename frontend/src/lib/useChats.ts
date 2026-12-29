@@ -68,28 +68,34 @@ export function useChats(live: boolean, notify: (text: string) => void) {
     refresh((value) => value + 1);
   }
 
-  function persistDemo(thread: Thread) {
-    demo.current = [thread, ...demo.current.filter((t) => t.id !== thread.id)].slice(0, 100);
-    const changed = demo.current.filter(
-      (t) => !t.id.startsWith('example-') || t.messages.length > 2 || t.messages.some((m) => m.rating),
-    );
-    if (!writeLocal('demo-v1', changed))
-      notify('Browser storage full. Changes are only available in this tab.');
-  }
+  const persistDemo = useCallback(
+    (thread: Thread) => {
+      demo.current = [thread, ...demo.current.filter((t) => t.id !== thread.id)].slice(0, 100);
+      const changed = demo.current.filter(
+        (t) => !t.id.startsWith('example-') || t.messages.length > 2 || t.messages.some((m) => m.rating),
+      );
+      if (!writeLocal('demo-v1', changed))
+        notify('Browser storage full. Changes are only available in this tab.');
+    },
+    [notify],
+  );
 
-  async function rate(messageId: string, rating: Rating) {
-    if (!current) return;
-    const update = (items: Message[], value: Rating) =>
-      items.map((message) => (message.id === messageId ? { ...message, rating: value } : message));
-    if (!live) {
-      const updated = update(messages, rating);
-      setMessages(updated);
-      persistDemo({ ...current, messages: updated });
-      return;
-    }
-    const saved = await history.rate(current.id, messageId, rating);
-    setMessages((items) => update(items, saved.rating));
-  }
+  const rate = useCallback(
+    async (messageId: string, rating: Rating) => {
+      if (!current) return;
+      const update = (items: Message[], value: Rating) =>
+        items.map((message) => (message.id === messageId ? { ...message, rating: value } : message));
+      if (!live) {
+        const updated = update(messages, rating);
+        setMessages(updated);
+        persistDemo({ ...current, messages: updated });
+        return;
+      }
+      const saved = await history.rate(current.id, messageId, rating);
+      setMessages((items) => update(items, saved.rating));
+    },
+    [current, history, live, messages, persistDemo],
+  );
 
   const select = useCallback(
     async (next: string) => {
