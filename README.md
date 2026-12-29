@@ -106,7 +106,64 @@ BI_TARGET=production npm --prefix frontend run check:live -- --model
 
 **Updates and recovery** — Back up PostgreSQL and verify a restore before applying a release with migrations. Rebuild from the reviewed commit with `dc up --build -d --wait`. To stop, use `dc down`. The named PostgreSQL volume persists. Avoid `down -v` on a data-bearing deployment. Rolling back code does not undo migrations.
 
-This configuration targets a trusted private host. Before offering public access, terminate HTTPS at a trusted reverse proxy, preserve the external host and scheme, configure centralized identity and request limits, and establish backup and monitoring procedures. The two built-in accounts are for a controlled deployment.
+### Authenticated access through an HTTPS proxy
+
+Use the private deployment above first. The optional proxy configuration pins the API to one HTTPS
+origin and marks session cookies Secure even when the final hop uses HTTP. It does not provision
+DNS, TLS or an identity provider. Keep the frontend bound to loopback.
+
+1. Use a trusted Docker host with a host-local reverse proxy or tunnel. Protect **all paths** with an
+   identity allowlist before enabling public routing. Enforce HTTPS, overwrite forwarded headers,
+   preserve the public Host, disable API caching and response buffering, and allow streamed requests
+   at least 125 seconds. Rate-limit sign-ins and queries. Keep ports 3000, 8000 and 5432 private.
+2. In the root `.env.production`, set `BI_PUBLIC_HOST=bi.example.com` using your actual lowercase
+   hostname without a scheme, port or path. Use dedicated production credentials. Each Meridian
+   account has its own history. Assign each to one trusted person and never share passwords.
+3. After the private readiness check passes, run these commands on the host from the repository root.
+
+```bash
+proxy_dc() { docker compose --env-file .env.production -f compose.production.yaml -f compose.proxy.yaml "$@"; }
+proxy_dc config --quiet
+proxy_dc up --build -d --wait
+npm --prefix frontend run check:proxy
+```
+
+Use both Compose files for subsequent updates. The proxy check simulates external headers on
+loopback and makes no warehouse calls. The private HTTP sign-in check will now be rejected.
+Verify backups, monitoring and spending limits before enabling traffic. Route the approved hostname
+to `http://127.0.0.1:3000` (adjust for `MERIDIAN_PORT`). From an external private browser window,
+verify an unapproved visitor cannot reach the app or API. Confirm an approved user can sign in,
+stream an answer and sign out. A live question can incur charges and saves history.
+To revert, disable the public route first and run `dc up -d --wait` with only the private file.
+
+#### Cloudflare Tunnel on Docker Desktop
+
+For this alternative, finish the loopback proxy test above but skip the host-local route.
+Use Docker Compose with `!reset` support. The final overlay removes the frontend port and
+connects the tunnel only to the frontend network. Keep the PC awake and Docker Desktop running.
+
+1. On a domain managed by Cloudflare, create a self-hosted Access application for the exact
+   `BI_PUBLIC_HOST` across all paths. Enable email one-time PIN and allow only named email
+   addresses. Avoid bypass policies. Record the application audience (AUD) and team name.
+2. Create a remotely managed tunnel. Save only the tunnel token as a single line in
+   `.env.cloudflare-token` next to `.env.production`. Restrict both files to the deployment
+   account. Never paste a token into a command, issue or chat.
+3. Configure the tunnel's published hostname to use `http://frontend:3000`. Preserve the
+   external Host header. Enable [Access JWT validation](https://developers.cloudflare.com/tunnel/reference/origin-parameters/)
+   with the correct team and audience. Enforce HTTPS and configure edge rate limits before startup.
+4. From Git Bash in the repository root, apply all three files together.
+
+```bash
+edge_dc() { docker compose --env-file .env.production -f compose.production.yaml -f compose.proxy.yaml -f compose.cloudflare.yaml "$@"; }
+edge_dc config --quiet
+edge_dc up -d --wait
+edge_dc ps
+```
+
+Expect no host port mappings. Check the tunnel status in Cloudflare and perform the external
+checks above including a denied email address. The loopback check no longer applies here.
+To take the site offline run `edge_dc stop cloudflared` and disable the published route.
+Remove the stopped connector with `edge_dc rm -f cloudflared` before reverting to private mode.
 
 ## How a question runs
 

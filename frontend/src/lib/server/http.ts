@@ -18,6 +18,11 @@ export function isSameOrigin(request: NextRequest) {
   // Next.js can normalise loopback addresses to localhost. Use the original
   // Host header to accept the same URL the browser actually opened.
   const origin = request.headers.get('origin');
+  const publicHost = process.env.BI_PUBLIC_HOST;
+  if (publicHost) {
+    if (request.headers.get('host') !== publicHost) return false;
+    return origin === null ? request.method === 'GET' : origin === `https://${publicHost}`;
+  }
   if (!origin) return request.method === 'GET';
   const host = request.headers.get('host') ?? request.nextUrl.host;
   return origin === `${request.nextUrl.protocol}//${host}`;

@@ -1,0 +1,25 @@
+# Apply last, after compose.production.yaml and compose.proxy.yaml.
+services:
+  frontend:
+    ports: !reset []
+    networks: [default, edge]
+
+  cloudflared:
+    image: cloudflare/cloudflared@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    command: ["tunnel", "--no-autoupdate", "run", "--token-file", "/run/secrets/tunnel_token"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [edge]
+    secrets: [tunnel_token]
+    depends_on:
+      frontend:
+        condition: service_healthy
+
+networks:
+  edge: {}
+
+secrets:
+  tunnel_token:
+    file: ./.env.cloudflare-token

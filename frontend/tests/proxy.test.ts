@@ -13,6 +13,7 @@ const accounts = {
 };
 
 beforeEach(() => {
+  delete process.env.BI_PUBLIC_HOST;
   // Node's test runner runs each file in its own process. Never use real secrets or services.
   process.env.BI_BACKEND_URL = api;
   process.env.BI_API_KEY_USER_A = 'a'.repeat(32);
@@ -43,6 +44,23 @@ function call(route: string, cookie: string, data?: unknown, method?: string) {
   if (method === 'PUT') return proxy.PUT(request, { params });
   return data ? proxy.POST(request, { params }) : proxy.GET(request, { params });
 }
+
+test('public proxy pins the external HTTPS origin across the internal HTTP hop', async (t) => {
+  mockBackend(t);
+  process.env.BI_PUBLIC_HOST = 'bi.example';
+  const post = (host: string, from: string) =>
+    auth.POST(new NextRequest('http://frontend:3000/api/session', {
+      method: 'POST',
+      headers: { host, origin: from, 'content-type': 'application/json', 'x-forwarded-host': 'bi.example' },
+      body: JSON.stringify(accounts.user_a),
+    }));
+  assert.equal((await post('other.example', origin)).status, 403);
+  assert.equal((await post('bi.example', 'http://bi.example')).status, 403);
+  assert.equal((await post('bi.example', 'https://other.example')).status, 403);
+  const reply = await post('bi.example', origin);
+  assert.equal(reply.status, 200);
+  assert.match(reply.headers.get('set-cookie')!, /; Secure/i);
+});
 
 function mockBackend(t: TestContext) {
   return t.mock.method(globalThis, 'fetch', async () =>

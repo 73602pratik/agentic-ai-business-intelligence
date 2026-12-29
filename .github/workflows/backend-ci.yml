@@ -111,3 +111,5 @@ jobs:
         run: |
           npm --prefix frontend run setup:production
           docker compose --env-file .env.production -f compose.production.yaml config --quiet
+          BI_PUBLIC_HOST=bi.example docker compose --env-file .env.production -f compose.production.yaml -f compose.proxy.yaml config --quiet
+          BI_PUBLIC_HOST=bi.example docker compose --env-file .env.production -f compose.production.yaml -f compose.proxy.yaml -f compose.cloudflare.yaml config --quiet
