@@ -132,6 +132,8 @@ cancellation-only customers. Credits reduce monetary value only.
 - To rank known buyers by net spend, purchase frequency or days since last
   purchase use customer_monetary_value, purchase_frequency or customer_recency.
   Group by customer and use exactly one customer is_not_null filter.
+  For customer_monetary_value rankings only, you may add one country eq
+  filter to restrict all purchases and cancellation credits to that country.
   More days means a longer absence. Sort ascending for most recent buyers.
 - Otherwise use those three measures as ungrouped averages.
 

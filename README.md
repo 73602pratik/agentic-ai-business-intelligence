@@ -22,6 +22,12 @@ Choose **New chat → Customer segments** to explore recency, frequency and mone
 
 Annual 2011 retention compares 1 January–9 December in both years. A missing or overlapping prior period produces **No data**. For example, annual 2010 retention is unavailable because coverage starts in December 2009. A measured 0% means a prior group existed and none of those buyers returned.
 
+## Accuracy checks
+
+In live chat, try “Show monthly net revenue in France from January to November 2011.” Follow with “What about 2010?” and “How about 2011?” Each answer should keep France and the same eleven months. For “Show the top five customers by net revenue in the UK in 2011,” Meridian applies the UK filter to both sales and credits before ranking the buyers.
+
+The [retail benchmark](backend/README.md#retail-benchmarks) checks 37 questions against the local Online Retail II file or a configured warehouse. It covers historical results, forecasts, customer metrics and unavailable requests. Free-form model planning has a separate opt-in check.
+
 ## Choose a starting point
 
 | Goal | What you need | Instructions |

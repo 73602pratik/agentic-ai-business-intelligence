@@ -172,7 +172,7 @@ def execute_validated_query(
             cursor_start = perf_counter()
 
             execution_stage = "cursor_creation"
-            with connection.cursor() as cursor, watch_query(cursor.cancel):
+            with connection.cursor() as cursor, watch_query(lambda: cursor.cancel()):
 
                 cursor_time_ms = (
                     perf_counter() - cursor_start

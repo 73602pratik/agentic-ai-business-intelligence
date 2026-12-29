@@ -464,6 +464,8 @@ business_rules:
   - Customer profile metrics are period totals or averages without filters or dimensions.
     Only customer_recency, purchase_frequency and customer_monetary_value also support
     grouping by customer with a single customer is_not_null filter.
+    Customer monetary value rankings can additionally filter the underlying
+    sales and cancellation lines by one country using country eq.
 
   - RFM segmentation uses unique_customers grouped only by rfm_segment without filters.
     Classify inactive buyers first, then recent repeat buyers worth at least GBP 1000,

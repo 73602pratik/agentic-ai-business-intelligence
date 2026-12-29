@@ -1,4 +1,4 @@
-"""Live benchmark evaluation for AI analytical responses."""
+"""Opt-in local or live evaluation of the same natural-language retail questions."""
 
 import json
 import os
@@ -23,15 +23,22 @@ BENCHMARKS = json.loads(
 )
 
 
-pytestmark = pytest.mark.skipif(
-    os.getenv("BI_RUN_AGENT_EVAL") != "1",
-    reason="Live agent evaluation is explicitly enabled.",
-)
+LOCAL = os.getenv("BI_RUN_LOCAL_BENCHMARKS") == "1"
+LIVE = os.getenv("BI_RUN_AGENT_EVAL") == "1"
+pytestmark = pytest.mark.skipif(not (LOCAL or LIVE), reason="Retail evaluation is opt-in.")
 
 
 @pytest.fixture(scope="module")
-def client():
-    """Create authenticated evaluation client."""
+def submit():
+    """Run exclusively offline unless the live suite was explicitly selected."""
+    if LOCAL:
+        if LIVE:
+            pytest.fail("Choose either BI_RUN_LOCAL_BENCHMARKS or BI_RUN_AGENT_EVAL.")
+        from evaluations.local_retail import local_chat
+
+        with local_chat() as ask:
+            yield ask
+        return
 
     api_key = os.getenv("BI_TEST_API_KEY")
 
@@ -39,12 +46,17 @@ def client():
         pytest.fail("BI_TEST_API_KEY is required.")
 
     with httpx.Client(
-        base_url="http://127.0.0.1:8000",
+        base_url=os.getenv("BI_TEST_BASE_URL", "http://127.0.0.1:8000"),
         headers={"X-API-Key": api_key},
         timeout=120.0,
     ) as http_client:
 
-        yield http_client
+        def ask(question):
+            response = http_client.post("/api/v1/chat", json={"question": question})
+            assert response.status_code == 200
+            return response.json()
+
+        yield ask
 
 
 def get_nested_value(payload, path):
@@ -79,6 +91,10 @@ def assert_expected_value(actual, expected, field):
 
             return
 
+        if "percent" in expected:
+            assert abs(Decimal(str(actual)) - Decimal(expected["percent"])) < Decimal("0.001"), field
+            return
+
         if "decimal" in expected:
 
             assert Decimal(str(actual)) == Decimal(
@@ -100,22 +116,15 @@ def assert_expected_value(actual, expected, field):
     BENCHMARKS,
     ids=[item["id"] for item in BENCHMARKS],
 )
-def test_agent_benchmark(client, benchmark):
-    """Evaluate one live natural-language question."""
-
-    response = client.post(
-        "/api/v1/chat",
-        json={
-            "question": benchmark["question"]
-        },
-    )
-
-    assert response.status_code == 200
-
-    payload = response.json()
+def test_agent_benchmark(submit, benchmark):
+    """Evaluate one question using the same assertions for both execution modes."""
+    payload = submit(benchmark["question"])
+    if payload["status"] in {"unsupported", "clarification"}:
+        assert payload["planning_decision"]["plan"] is None
+        assert payload["analytics"] is None and payload["forecast"] is None
 
     assert payload.get("cache_hit") is not True, (
-        "Cached responses cannot measure live agent behavior."
+        "Cached responses cannot measure agent behavior."
     )
 
     for field, expected in benchmark["expected"].items():

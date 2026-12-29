@@ -12,6 +12,7 @@ const errors: Record<string, string> = {
   INVALID_LLM_OUTPUT: "The assistant couldn't interpret this question. Try rephrasing it.",
   LLM_EXECUTION_FAILED: 'The assistant is temporarily unavailable. Try again later.',
   UNSUPPORTED_METRIC: 'Choose a metric from the catalog.',
+  UNSUPPORTED_REQUEST: 'Ask a read-only question about retail sales, products or customers.',
   CHAT_FAILED: 'The assistant could not complete this request.',
 };
 

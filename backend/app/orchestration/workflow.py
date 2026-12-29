@@ -2,6 +2,7 @@
 """Advanced LangGraph workflow for business intelligence."""
 
 import logging
+from datetime import timedelta
 
 from decimal import Decimal
 from typing import Literal
@@ -374,6 +375,13 @@ def format_advanced_answer(
         f"{result.start_date} to "
         f"{result.end_date_exclusive} (exclusive)"
     )
+    if result.status == "success" and (
+        result.start_date < result.source_start_date
+        or result.end_date_exclusive - timedelta(days=1) > result.source_end_date
+    ):
+        first = max(result.start_date, result.source_start_date)
+        last = min(result.end_date_exclusive - timedelta(days=1), result.source_end_date)
+        period = f"{first} through {last}"
 
     # No data available
     if result.status == "no_data":

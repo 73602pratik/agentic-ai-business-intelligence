@@ -1,23 +1,69 @@
 """Specialized agent for business forecasting."""
+
 import logging
-from app.orchestration.state import AgentState
+import re
+
 from pydantic import ValidationError
-from app.llm.intent import IntentValidationError
+
 from app.llm.gateway import invoke_llm
-from app.schemas.forecast import ForecastPlanningDecision
-from app.schemas.query_plan import (
-    QueryPlanningDecision,
-)
+from app.llm.intent import IntentValidationError
+from app.orchestration.state import AgentState
+from app.query_engine.executor import get_source_coverage_dates
+from app.query_engine.planner import COUNTRIES, requested_countries
+from app.schemas.forecast import ForecastPlanningDecision, ForecastRequest
+from app.schemas.query_plan import QueryPlanningDecision
+from app.services.forecast_service import ForecastPreparationError, build_forecast_history_plan
 
-from app.query_engine.executor import (
-    get_source_coverage_dates,
-)
-
-from app.services.forecast_service import (
-    build_forecast_history_plan,
-    ForecastPreparationError,
-)
 logger = logging.getLogger(__name__)
+
+_MONTH_COUNTS = "zero one two three four five six seven eight nine ten eleven twelve".split()
+_COUNTRY = "|".join(map(re.escape, COUNTRIES))
+_SCOPE = rf"(?:in|for) (?:the )?(?:{_COUNTRY})(?: only)?|by country"
+_FORECAST = re.compile(
+    r"forecast (?:monthly )?(?P<metric>net revenue|gross sales)"
+    r"(?: in this dataset)?"
+    rf"(?: (?P<scope>{_SCOPE}))?"
+    r" for (?:the )?"
+    rf"(?:next month|(?:next )?(?P<count>[0-9]{{1,4}}|{'|'.join(_MONTH_COUNTS)}) months?)"
+    r"(?: after (?:the )?(?:historical )?dataset cut-?off| in this dataset)?"
+    rf"(?: (?P<suffix>{_SCOPE}))?"
+)
+
+
+def explicit_forecast_decision(question: str) -> ForecastPlanningDecision | None:
+    """Recognize complete monthly requests anchored to the dataset's last complete month."""
+    match = _FORECAST.fullmatch(" ".join(question.lower().split()).rstrip("?."))
+    if not match:
+        return None
+
+    if match["scope"] or match["suffix"]:
+        return ForecastPlanningDecision(
+            status="unsupported",
+            request=None,
+            message=(
+                "Forecasts cover the whole business. Remove the country filter or grouping "
+                "and ask for overall net revenue or gross sales."
+            ),
+        )
+
+    count = match["count"] or "one"
+    months = int(count) if count.isdigit() else _MONTH_COUNTS.index(count)
+    if not 1 <= months <= 3:
+        return ForecastPlanningDecision(
+            status="unsupported",
+            request=None,
+            message="Choose a forecast horizon of 1 to 3 months after the last complete month.",
+        )
+
+    return ForecastPlanningDecision(
+        status="forecast",
+        request=ForecastRequest(
+            metric="net_revenue" if match["metric"] == "net revenue" else "gross_sales",
+            horizon_months=months,
+            history_end_exclusive=None,
+        ),
+        message=None,
+    )
 
 
 def forecast_agent(
@@ -29,15 +75,13 @@ def forecast_agent(
         "Forecast Agent activated"
     )
 
-    forecast_decision = plan_forecast_question(
+    forecast_decision = state.get("forecast_decision") or plan_forecast_question(
         state["question"]
     )
 
-    if (
-        forecast_decision.status != "forecast"
-        or forecast_decision.request is None
-    ):
-
+    if forecast_decision.status != "forecast":
+        if forecast_decision.message is None:
+            raise IntentValidationError("Forecast explanation is missing.")
         decision = QueryPlanningDecision(
             status=forecast_decision.status,
             plan=None,
@@ -47,11 +91,14 @@ def forecast_agent(
         return {
             "forecast_decision": forecast_decision,
             "planning_decision": decision,
-            "status": decision.status,
-            "answer": decision.message,
+            "status": forecast_decision.status,
+            "answer": forecast_decision.message,
             "advanced_analytics": None,
             "forecast_result": None,
         }
+
+    if forecast_decision.request is None:
+        raise IntentValidationError("Forecast request is missing.")
 
     source_start, source_end = (
         get_source_coverage_dates()
@@ -228,6 +275,22 @@ def plan_forecast_question(
             "failed validation."
         ) from exc
 
+    if requested_countries(question):
+        return ForecastPlanningDecision(
+            status="unsupported",
+            request=None,
+            message="Forecasts cover the whole business. Country forecasts are unavailable.",
+        )
+    if decision.status != "forecast":
+        return ForecastPlanningDecision(
+            status=decision.status,
+            request=None,
+            message=(
+                "Which metric, first forecast month and horizon should I use?"
+                if decision.status == "clarification"
+                else "Choose overall net revenue or gross sales for one to three months."
+            ),
+        )
     logger.info(
         "Forecast planning completed | status=%s",
         decision.status,

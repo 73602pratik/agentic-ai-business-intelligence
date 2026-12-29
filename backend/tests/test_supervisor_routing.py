@@ -115,13 +115,13 @@ def test_explicit_metrics_skip_models_but_still_validate_sql(
 @pytest.mark.parametrize(
     "question",
     [
-        "Show monthly net revenue in France in 2011.",
+        "Show monthly net revenue in France excluding credits in 2011.",
         "What was our net profit in 2011?",
         "Show gross sales from December to April 2011.",
         "Forecast gross sales for 2011.",
         "Show gross sales for 2011 by country.",
         "Show the top 501 countries by net revenue in 2011.",
-        "Show the top five products by net revenue in France in 2011.",
+        "Show the top five products by net revenue in France or Germany in 2011.",
         "How many unique customers purchased in 2011 excluding returns?",
         "Show monthly repeat customers in 2011.",
         "Show customer retention rate in France in 2011.",
@@ -164,7 +164,8 @@ def test_customer_questions_and_year_followups_skip_the_model(question, metric, 
     validate_query(plan, build_query(plan))
     history = [{"role": "user", "content": question}, {"role": "assistant", "content": "Result"}]
     with patch("app.memory.context_resolver.invoke_llm") as resolve:
-        assert resolve_question("What about 2010?", history, plan) == question.replace("2011", "2010")
+        updated = resolve_question("What about 2010?", history, plan)
+        assert updated == question.replace("2011", "2010")
         resolve.assert_not_called()
 
 

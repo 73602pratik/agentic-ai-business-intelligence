@@ -5,6 +5,8 @@ import re
 
 from pydantic import ValidationError
 
+from app.agents.forecast_agent import explicit_forecast_decision
+from app.agents.scope import guidance, unavailable_metric
 from app.llm.gateway import invoke_llm
 from app.llm.intent import IntentValidationError
 from app.llm.prompts import SUPERVISOR_SYSTEM_PROMPT
@@ -15,10 +17,7 @@ from app.query_engine.planner import (
     explicit_metric_plan,
     optimize_query_plan,
 )
-from app.schemas.analytics import (
-    AnalyticsIntent,
-    SupervisorDecision,
-)
+from app.schemas.analytics import SupervisorDecision
 from app.schemas.query_plan import QueryPlanningDecision
 from app.semantic.registry import load_catalog
 
@@ -88,10 +87,37 @@ def supervisor_agent(state: AgentState) -> AgentState:
 
     logger.info("Supervisor Agent activated")
 
+    unavailable = unavailable_metric(question)
+    if unavailable:
+        return unavailable
+    if re.fullmatch(
+        r"(?:what|how) about (?:it|that|(?:19|20)\d\d)[?.]?", " ".join(question.split()), re.I
+    ):
+        return guidance("Which metric and period would you like to analyse?", "clarification")
+
+    forecast = explicit_forecast_decision(question)
+    if forecast is not None:
+        return {
+            "selected_agent": "forecast",
+            "forecast_decision": forecast,
+            "routing_reason": "Explicit monthly forecast request.",
+            "status": "pending",
+        }
+
     plan = explicit_metric_plan(question)
     if plan is not None:
         plan = optimize_query_plan(plan)
-        domain = load_catalog().metrics[plan.metric].domain
+        catalog = load_catalog()
+        coverage = catalog.business.source_coverage
+        if (
+            plan.end_date_exclusive.isoformat() <= coverage.start_date
+            or plan.start_date.isoformat() > coverage.end_date
+        ):
+            return guidance(
+                f"No retail data covers that period. Choose dates from {coverage.start_date} "
+                f"through {coverage.end_date}."
+            )
+        domain = catalog.metrics[plan.metric].domain
         return {
             "selected_agent": "product" if "product" in plan.dimensions else domain,
             "routing_reason": "Explicit metric and reporting period matched the catalog.",
@@ -132,6 +158,10 @@ def supervisor_agent(state: AgentState) -> AgentState:
             decision = SupervisorDecision.model_validate_json(
                 response.content
             )
+            # Route using the validated enum. Model prose is not evidence for an answer.
+            decision = decision.model_copy(
+                update={"routing_reason": f"The model selected the {decision.selected_agent} agent."}
+            )
 
         except ValidationError as exc:
 
@@ -148,25 +178,9 @@ def supervisor_agent(state: AgentState) -> AgentState:
     # 3. Handle unsupported questions.
     if decision.selected_agent == "unsupported":
 
-        intent = AnalyticsIntent(
-            status="unsupported",
-            metric=None,
-            start_date=None,
-            end_date_exclusive=None,
-            message=(
-                "This question is outside the currently "
-                "supported business analytics capabilities."
-            ),
+        return guidance(
+            "This question is outside the currently supported business analytics capabilities."
         )
-
-        return {
-            "selected_agent": "unsupported",
-            "routing_reason": decision.routing_reason,
-            "intent": intent,
-            "status": "unsupported",
-            "answer": intent.message,
-            "analytics": None,
-        }
 
     # 4. Return validated routing information.
     return {

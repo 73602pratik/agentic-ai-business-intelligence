@@ -3,17 +3,17 @@
 
 import logging
 from contextlib import asynccontextmanager
+from time import perf_counter
+from uuid import uuid4
 
-from fastapi import FastAPI,Request
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.semantic.registry import load_catalog
 
-from uuid import uuid4
-from time import perf_counter
-
-from fastapi.responses import JSONResponse
 # Load application configuration
 settings = get_settings()
 
@@ -64,6 +64,21 @@ app = FastAPI(
 )
 
 
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+    # Even error locations can contain arbitrary field names supplied by the caller.
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": {
+                "code": "VALIDATION_ERROR",
+                "message": "Check the request fields and try again.",
+                "request_id": request.state.request_id,
+            }
+        },
+    )
+
+
 @app.middleware("http")
 async def request_middleware(
     request: Request,
@@ -76,13 +91,12 @@ async def request_middleware(
     try:
         response = await call_next(request)
     except Exception as exc:
-
-        logger.exception(
-        "Unexpected request failure | "
-        "request_id=%s | type=%s",
-        request_id,
-        type(exc).__name__,
-    )
+        # Tracebacks and chained exceptions can include SQL, credentials or model output.
+        logger.error(
+            "Unexpected request failure | request_id=%s | type=%s",
+            request_id,
+            type(exc).__name__,
+        )
         response = JSONResponse(
             status_code=500,
             content={

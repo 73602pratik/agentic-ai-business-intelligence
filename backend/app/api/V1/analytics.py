@@ -10,11 +10,10 @@ from app.schemas.analytics import (
 )
 from app.security.auth import get_current_user
 from app.services.analytics_service import (
+    AnalyticsExecutionError,
     AnalyticsService,
     UnsupportedMetricError,
-    AnalyticsExecutionError,
 )
-
 
 # Create the analytics router
 router = APIRouter(
@@ -52,22 +51,22 @@ def execute_analytics(
     try:
         return analytics_service.execute_metric(request)
 
-    except UnsupportedMetricError as exc:
+    except UnsupportedMetricError:
 
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
                 "code": "UNSUPPORTED_METRIC",
-                "message": str(exc),
+                "message": "Choose a metric from the catalog.",
             },
-        ) from exc
+        ) from None
 
-    except AnalyticsExecutionError as exc:
+    except AnalyticsExecutionError:
 
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
                 "code": "ANALYTICS_EXECUTION_FAILED",
-                "message": str(exc),
+                "message": "The data warehouse could not run the query. Try again later.",
             },
-        ) from exc
+        ) from None

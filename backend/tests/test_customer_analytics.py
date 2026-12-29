@@ -79,6 +79,27 @@ def run_query(db: sqlite3.Connection, plan: QueryPlan) -> list[tuple]:
     return cursor.fetchall()
 
 
+def test_country_scopes_both_purchases_and_credits_before_ranking(ledger):
+    ledger.executescript("""
+        ALTER TABLE fact_sales ADD COLUMN country_key TEXT DEFAULT 'fr';
+        CREATE TABLE dim_country (country_key TEXT, country_name TEXT);
+        INSERT INTO dim_country VALUES ('fr', 'France'), ('uk', 'United Kingdom');
+        UPDATE fact_sales SET country_key = 'uk' WHERE invoice_no IN ('11', 'C1', '13', 'C3');
+    """)
+    plan = annual_plan(
+        "customer_monetary_value", dimensions=["customer"],
+        filters=[
+            QueryFilter(dimension="customer", operator="is_not_null"),
+            QueryFilter(dimension="country", operator="eq", value="United Kingdom"),
+        ],
+        order_by="customer_monetary_value", order_direction="desc", limit=5,
+    )
+    # C has only a credit in this country. A's French invoice cannot inflate UK spend.
+    assert run_query(ledger, plan) == [("102", 600, 1), ("101", 580, 1)]
+    with pytest.raises(SemanticValidationError):
+        build_query(plan.model_copy(update={"filters": plan.filters + [plan.filters[-1]]}))
+
+
 @pytest.mark.parametrize(
     "metric, expected",
     [
@@ -271,3 +292,4 @@ def test_explorer_and_chat_use_the_same_retention_query(
         assert "unavailable" in chat.answer and "0%" not in chat.answer
     else:
         assert "62.50%" in chat.answer and "2010-12-09" in chat.answer
+        assert "2011-01-01 through 2011-12-09" in chat.answer

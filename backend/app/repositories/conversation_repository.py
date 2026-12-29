@@ -248,38 +248,3 @@ def get_conversation_messages(
     # Return recent messages in chronological order
 
     return list(reversed(messages))
-
-
-# ======================================
-# 6. RETRIEVE LAST ANALYTICAL QUERY PLAN
-# ======================================
-
-def get_latest_query_plan(
-    session: Session,
-    conversation_id: UUID,
-    *,
-    owner_id: str,
-) -> QueryPlan | None:
-
-    statement = (
-        select(Message.query_plan)
-        .join(Conversation, Message.conversation_id == Conversation.id)
-        .where(
-            Message.conversation_id == conversation_id,
-            Conversation.owner_id == owner_id,
-            Message.role == "assistant",
-            Message.query_plan.is_not(None),
-        )
-        .order_by(
-            Message.created_at.desc(),
-            Message.id.desc(),
-        )
-        .limit(1)
-    )
-
-    stored_plan = session.scalar(statement)
-
-    if stored_plan is None:
-        return None
-
-    return QueryPlan.model_validate_json(json.dumps(stored_plan))

@@ -105,7 +105,6 @@ async def test_saved_reply_contains_the_real_id_after_the_save(warehouse):
         patch("app.services.chat_service.get_session_factory"),
         patch("app.services.chat_service.get_conversation"),
         patch("app.services.chat_service.get_conversation_messages", return_value=[]),
-        patch("app.services.chat_service.get_latest_query_plan", return_value=None),
         patch(
             "app.services.chat_service.save_exchange", return_value=(Mock(), Mock(id=message_id))
         ) as save,
@@ -125,7 +124,6 @@ async def test_completed_retry_replays_without_querying_or_saving_twice(warehous
         patch("app.services.chat_service.get_session_factory") as factory,
         patch("app.services.chat_service.get_conversation") as lock,
         patch("app.services.chat_service.get_conversation_messages", return_value=[]) as history,
-        patch("app.services.chat_service.get_latest_query_plan", return_value=None),
         patch(
             "app.services.chat_service.save_exchange", return_value=(Mock(), Mock(id=message_id))
         ) as save,
@@ -168,7 +166,6 @@ async def test_disconnect_cancels_running_cursor_before_fetch_or_save(warehouse)
         patch("app.services.chat_service.get_session_factory"),
         patch("app.services.chat_service.get_conversation"),
         patch("app.services.chat_service.get_conversation_messages", return_value=[]),
-        patch("app.services.chat_service.get_latest_query_plan", return_value=None),
         patch("app.services.chat_service.save_exchange") as save,
     ):
         events = chat_events(request, "owner")

@@ -2,14 +2,10 @@
 
 from pydantic import ValidationError
 
-from app.llm.gateway import invoke_llm
+from app.llm.gateway import IntentValidationError, invoke_llm
 from app.llm.prompts import build_analytics_prompt
 from app.schemas.analytics import AnalyticsIntent
 from app.semantic.registry import load_catalog
-
-
-class IntentValidationError(ValueError):
-    """Raised when the model does not return a valid analytics intent."""
 
 
 def interpret_question(
