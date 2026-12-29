@@ -5,12 +5,21 @@ export function humanize(str: string) {
   return str.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
 }
 
+const pounds = new Intl.NumberFormat('en-GB', { style: 'currency', currency: 'GBP' });
+const decimal = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 });
+const monthLabel = new Intl.DateTimeFormat('en-GB', { month: 'short', timeZone: 'UTC' });
+const monthYearLabel = new Intl.DateTimeFormat('en-GB', {
+  month: 'short',
+  year: '2-digit',
+  timeZone: 'UTC',
+});
+
 export function formatValue(value: Cell, unit: string) {
   if (value === null || value === '') return '—';
   if (!Number.isFinite(Number(value))) return String(value);
   const n = Number(value);
-  if (unit === 'GBP') return n.toLocaleString('en-GB', { style: 'currency', currency: 'GBP' });
-  const amount = n.toLocaleString('en-GB', { maximumFractionDigits: 2 });
+  if (unit === 'GBP') return pounds.format(n);
+  const amount = decimal.format(n);
   if (unit === 'days') return `${amount} ${amount === '1' ? 'day' : 'days'}`;
   if (unit === 'orders/customer') return `${amount} ${amount === '1' ? 'order' : 'orders'} per customer`;
   return amount + (unit === 'percent' ? '%' : '');
@@ -37,7 +46,8 @@ export function formatDate(
 
 export function shortMonth(value: string, year = false) {
   if (!/^\d{4}-\d\d(-\d\d)?$/.test(value)) return value;
-  return formatDate(value, { month: 'short', year: year ? '2-digit' : undefined });
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? value : (year ? monthYearLabel : monthLabel).format(time);
 }
 
 export function asNumber(cell: Cell) {

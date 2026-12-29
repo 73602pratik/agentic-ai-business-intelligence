@@ -117,6 +117,26 @@ test('stop preserves a draft and retry sends the original request ID', async ({ 
   await expect(page.locator('.question')).toHaveCount(1);
 });
 
+test('chart survives dialog and tab changes without exposing hidden controls', async ({ page }) => {
+  await page.goto('/');
+  const plot = page.locator('.plot svg.recharts-surface').first();
+  await expect(plot).toBeVisible();
+  const original = await plot.elementHandle();
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  await click('Sign in to live workspace');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await click('Table');
+  await expect(plot).toBeHidden();
+  await expect(page.getByRole('combobox', { name: 'Chart type' })).toHaveCount(0);
+  await click('SQL');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await click('Chart');
+  await expect(plot).toBeVisible();
+  expect(await original.evaluate((svg) => svg.isConnected)).toBe(true);
+  await expect.poll(() => plot.evaluate((svg) => svg.clientWidth)).toBeLessThan(390);
+});
+
 test('demo chart, SQL, table, CSV, chat bookmarks and a contextual question', async ({
   page,
 }, testInfo) => {

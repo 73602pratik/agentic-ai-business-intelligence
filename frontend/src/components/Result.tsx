@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import {
   ChartColumn,
   ChartLine,
@@ -175,7 +175,7 @@ function ForecastDetails({ forecast: f }: { forecast: Forecast }) {
   );
 }
 
-export function Result({ data, forecast }: Props) {
+export const Result = memo(function Result({ data, forecast }: Props) {
   const [expanded, expand] = useState(false);
   const segments = data.dimensions[0] === 'rfm_segment' && !data.has_more_rows;
   const canPlot = segments || (data.dimensions.length > 0 && data.rows.length > 1);
@@ -232,8 +232,9 @@ export function Result({ data, forecast }: Props) {
           )}
         </div>
       </div>
-      {tab === 'Chart' && (
-        <div className="chart-body">
+      {/* Preserve the measured plot when switching tabs. Only mount expanded plots on demand. */}
+      {canPlot && (!large || tab === 'Chart') && (
+        <div className="chart-body" inert={tab !== 'Chart'}>
           <div className="chart-title">
             <div>
               <span className="font-semibold">{title}</span>{' '}
@@ -300,7 +301,7 @@ export function Result({ data, forecast }: Props) {
       )}
     </div>
   );
-}
+});
 
 export function Warning({ text }: { text: string }) {
   return (

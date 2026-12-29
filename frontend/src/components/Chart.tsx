@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { memo, useId } from 'react';
 import {
   Area,
   Bar,
@@ -15,7 +15,7 @@ import type { AdvancedAnalyticsResponse, ForecastResult } from '@/lib/types';
 
 export type ChartType = 'line' | 'bar';
 
-export function Chart({
+export const Chart = memo(function Chart({
   data,
   forecast,
   type,
@@ -140,4 +140,4 @@ export function Chart({
       )}
     </>
   );
-}
+});

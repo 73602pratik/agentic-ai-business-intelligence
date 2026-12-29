@@ -12,7 +12,6 @@
 }
 .modal::backdrop {
   background: #172a4e55;
-  backdrop-filter: blur(3px);
 }
 .modal-inner {
   padding: 24px;
