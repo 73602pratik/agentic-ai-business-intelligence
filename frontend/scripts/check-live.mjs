@@ -165,10 +165,11 @@ async function check() {
 
   if (values.customers) await checkCustomers(account);
 
-  // The two saved prompts use explicit plans. This filtered ranking requires model planning.
+  // Exercise free-form model planning outside the explicit ranking templates.
   if (values.model) {
     const ranking = await account('Model + ranking', 'chat', {
-      question: 'Which five products generated the highest net revenue in the United Kingdom in 2011?',
+      question:
+        'Rank products sold in the United Kingdom during 2011 by net revenue, showing the five highest.',
     });
     assert.equal(ranking.status, 'success');
     assert.equal(ranking.cache_hit, false, 'Cached answer cannot verify model availability');

@@ -430,10 +430,20 @@ def validate_query_plan(plan: QueryPlan) -> QueryPlan:
             )
 
     if plan.metric in CUSTOMER_METRICS and (plan.dimensions or plan.filters):
+        identities = [f for f in plan.filters if f.dimension == "customer"]
+        other_filters = [f for f in plan.filters if f.dimension != "customer"]
+        # A single country can scope the transaction lines used to rank net spend.
+        country_ranking = (
+            plan.metric == "customer_monetary_value"
+            and len(other_filters) == 1
+            and other_filters[0].dimension == "country"
+            and other_filters[0].operator == "eq"
+        )
         if not (
             plan.metric in PROFILE_METRICS
             and plan.dimensions == ["customer"]
-            and plan.filters == [QueryFilter(dimension="customer", operator="is_not_null")]
+            and identities == [QueryFilter(dimension="customer", operator="is_not_null")]
+            and (not other_filters or country_ranking)
         ):
             raise SemanticValidationError(
                 "Unsupported grouping or filter for a customer profile metric."

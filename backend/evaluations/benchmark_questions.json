@@ -15,6 +15,7 @@
     "id": "smoke_02",
     "question": "Which five products generated the highest net revenue in the United Kingdom in 2011?",
     "expected": {
+      "planning_decision.plan.filters.0.value": "United Kingdom",
       "status": "success",
       "selected_agent": "product",
       "analytics.metric_id": "net_revenue",
@@ -54,7 +55,11 @@
   {
     "id": "full_06",
     "question": "What were our total gross sales in 2011?",
-    "expected": {"status": "success", "analytics.metric_id": "gross_sales"}
+    "expected": {
+      "status": "success",
+      "analytics.metric_id": "gross_sales",
+      "analytics.rows.0.gross_sales": {"decimal": "9842956.404"}
+    }
   },
   {
     "id": "full_07",
@@ -77,12 +82,22 @@
   {
     "id": "full_10",
     "question": "What was our net revenue in the United Kingdom in 2011?",
-    "expected": {"status": "success", "analytics.metric_id": "net_revenue"}
+    "expected": {
+      "status": "success",
+      "analytics.metric_id": "net_revenue",
+      "planning_decision.plan.filters.0.value": "United Kingdom",
+      "analytics.rows.0.net_revenue": {"decimal": "7533187.864"}
+    }
   },
   {
     "id": "full_11",
     "question": "What was our net revenue in France in 2011?",
-    "expected": {"status": "success", "analytics.metric_id": "net_revenue"}
+    "expected": {
+      "status": "success",
+      "analytics.metric_id": "net_revenue",
+      "planning_decision.plan.filters.0.value": "France",
+      "analytics.rows.0.net_revenue": {"decimal": "187846.54"}
+    }
   },
   {
     "id": "full_12",
@@ -105,6 +120,7 @@
     "expected": {
       "status": "success",
       "analytics.start_date": "2011-01-01",
+      "analytics.rows.0.net_revenue": {"decimal": "3648993.741"},
       "analytics.end_date_exclusive": "2011-07-01"
     }
   },
@@ -140,7 +156,13 @@
   {
     "id": "full_21",
     "question": "Show the top five customers by net revenue in the United Kingdom in 2011.",
-    "expected": {"status": "success", "selected_agent": "customer", "analytics.row_count": 5}
+    "expected": {
+      "status": "success",
+      "selected_agent": "customer",
+      "analytics.row_count": 5,
+      "planning_decision.plan.filters.1.value": "United Kingdom",
+      "analytics.rows.0.customer_monetary_value": {"decimal": "228603.88"}
+    }
   },
   {
     "id": "full_22",
@@ -186,5 +208,59 @@
     "id": "full_30",
     "question": "How many employees were hired in 2011?",
     "expected": {"status": {"one_of": ["unsupported", "clarification"]}}
+  },
+  {
+    "id": "customer_31",
+    "question": "How many customers purchased more than once in 2011?",
+    "expected": {
+      "status": "success",
+      "analytics.rows.0.repeat_customers": 2717,
+      "analytics.rows.0.matched_records": 4219
+    }
+  },
+  {
+    "id": "customer_32",
+    "question": "Show repeat purchase rate for 2011.",
+    "expected": {
+      "status": "success",
+      "analytics.rows.0.repeat_customer_rate": {"percent": "64.39915"}
+    }
+  },
+  {
+    "id": "customer_33",
+    "question": "Show customer retention rate from January to November 2011.",
+    "expected": {
+      "status": "success",
+      "analytics.rows.0.matched_records": 4152,
+      "analytics.rows.0.customer_retention_rate": {"percent": "62.64451"}
+    }
+  },
+  {
+    "id": "customer_34",
+    "question": "Show customer retention rate in 2010.",
+    "expected": {"status": "no_data", "analytics.rows.0.customer_retention_rate": null}
+  },
+  {
+    "id": "customer_35",
+    "question": "How many customers were inactive for at least 90 days in 2011?",
+    "expected": {"status": "success", "analytics.rows.0.inactive_customers": 1330}
+  },
+  {
+    "id": "customer_36",
+    "question": "How many customers were inactive for 30 days in 2011?",
+    "expected": {"status": "unsupported"}
+  },
+  {
+    "id": "customer_37",
+    "question": "Show RFM segments in 2011.",
+    "expected": {
+      "status": "success",
+      "analytics.dimensions": ["rfm_segment"],
+      "analytics.row_count": 4,
+      "analytics.rows.0.rfm_segment": "High value",
+      "analytics.rows.0.unique_customers": 1333,
+      "analytics.rows.1.rfm_segment": "Inactive",
+      "analytics.rows.1.unique_customers": 1330
+    }
   }
 ]

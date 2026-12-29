@@ -88,6 +88,18 @@ test('stream errors use controlled messages, status and request ID', async (t) =
   });
 });
 
+test('a policy rejection explains the available data without exposing input', async (t) => {
+  const { writer, result } = stream(t);
+  writer.enqueue(
+    encode('event: error\ndata: {"status":422,"code":"UNSUPPORTED_REQUEST","message":"private"}\n\n'),
+  );
+  writer.close();
+  await assert.rejects(result, {
+    status: 422,
+    message: 'Ask a read-only question about retail sales, products or customers.',
+  });
+});
+
 test('malformed or truncated responses never turn into successful answers', async (t) => {
   for (const payload of [
     'event: result\ndata: private\n\n',

@@ -8,24 +8,23 @@ from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy.exc import SQLAlchemyError
 
+from app.llm.gateway import LLMExecutionError
+from app.llm.intent import IntentValidationError
 from app.orchestration.progress import ChatCancelled, ChatProgress
+from app.repositories.conversation_repository import ConversationConflictError
 from app.schemas.analytics import (
     ChatRequest,
     ChatResponse,
 )
-from sqlalchemy.exc import SQLAlchemyError
-from app.services.chat_service import ChatService, ConversationNotFoundError
-
-from app.llm.gateway import LLMExecutionError
 from app.security.auth import get_current_user
-from app.llm.intent import IntentValidationError
-
+from app.security.questions import QuestionPolicyError
 from app.services.analytics_service import (
     AnalyticsExecutionError,
     UnsupportedMetricError,
 )
-from app.repositories.conversation_repository import ConversationConflictError
+from app.services.chat_service import ChatService, ConversationNotFoundError
 
 router = APIRouter(
     prefix="/chat",
@@ -52,56 +51,65 @@ def chat(
 
         return chat_service.chat(request, owner_id=owner_id)
 
-    except ConversationNotFoundError as exc:
+    except QuestionPolicyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "UNSUPPORTED_REQUEST",
+                "message": "Ask a read-only question about retail sales, products or customers.",
+            },
+        ) from exc
+
+    except ConversationNotFoundError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={
                 "code": "CONVERSATION_NOT_FOUND",
-                "message": str(exc),
+                "message": "Conversation not found.",
             },
-        ) from exc
+        ) from None
 
-    except IntentValidationError as exc:
+    except IntentValidationError:
 
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail={
                 "code": "INVALID_LLM_OUTPUT",
-                "message": str(exc),
+                "message": "The assistant could not interpret this question. Try rephrasing it.",
             },
-        ) from exc
+        ) from None
 
-    except LLMExecutionError as exc:
+    except LLMExecutionError:
 
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
                 "code": "LLM_EXECUTION_FAILED",
-                "message": str(exc),
+                "message": "The assistant is temporarily unavailable. Try again later.",
             },
-        ) from exc
+        ) from None
 
-    except AnalyticsExecutionError as exc:
+    except AnalyticsExecutionError:
 
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
                 "code": "ANALYTICS_EXECUTION_FAILED",
-                "message": str(exc),
+                "message": "The data warehouse could not run the query. Try again later.",
             },
-        ) from exc
+        ) from None
 
-    except UnsupportedMetricError as exc:
+    except UnsupportedMetricError:
 
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
                 "code": "UNSUPPORTED_METRIC",
-                "message": str(exc),
+                "message": "Choose a metric from the catalog.",
             },
-        ) from exc
-    
-    except ConversationConflictError as exc:
+        ) from None
+
+    except ConversationConflictError:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={
@@ -111,9 +119,9 @@ def chat(
                     "Please submit your question again."
                 ),
             },
-        ) from exc
+        ) from None
 
-    except SQLAlchemyError as exc:
+    except SQLAlchemyError:
 
         raise HTTPException(
             status_code=503,
@@ -121,7 +129,7 @@ def chat(
                 "code": "CONVERSATION_STORAGE_ERROR",
                 "message": "Conversation storage is unavailable.",
             },
-        ) from exc
+        ) from None
 
 
 async def chat_events(request: ChatRequest, owner_id: str) -> AsyncIterator[str]:

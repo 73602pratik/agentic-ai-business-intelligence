@@ -140,6 +140,7 @@ def _buyer_source(plan: QueryPlan) -> BuiltQuery:
     coverage = catalog.business.source_coverage
     start = max(plan.start_date, date.fromisoformat(coverage.start_date))
     end = min(plan.end_date_exclusive, date.fromisoformat(coverage.end_date) + timedelta(days=1))
+    country_parameters: list[str | int] = []
 
     if plan.metric == "customer_retention_rate":
         prior = retention_window(plan)
@@ -160,19 +161,30 @@ def _buyer_source(plan: QueryPlan) -> BuiltQuery:
     else:
         # Keep cancellation credits in monetary value, but only sales qualify
         # customers, update the last purchase or contribute to order frequency.
+        # Scope the ledger before aggregating. A buyer can shop in multiple countries.
+        country = next((f for f in plan.filters if f.dimension == "country"), None)
+        country_join = country_where = ""
+        if country is not None:
+            geography = catalog.tables["g"]
+            if not geography.join or geography.relationship != "many_to_one":
+                raise QueryBuildError("Missing approved country join.")
+            condition, country_parameters = build_filter(country, catalog.dimensions["country"])
+            country_join = f"\n    INNER JOIN {geography.name} g ON {geography.join}"
+            country_where = f"\n      AND {condition}"
         sql = f"""SELECT f.customer_key,
         DATEDIFF(CAST(? AS DATE),
             MAX(CASE WHEN f.transaction_type = 'SALE' THEN f.transaction_date END)) AS recency,
         COUNT(DISTINCT CASE WHEN f.transaction_type = 'SALE' THEN f.invoice_no END) AS frequency,
         SUM(f.signed_revenue) AS monetary
-    FROM {fact} f
+    FROM {fact} f{country_join}
     WHERE f.customer_key != 'UNKNOWN'
-      AND f.transaction_date >= CAST(? AS DATE) AND f.transaction_date < CAST(? AS DATE)
+      AND f.transaction_date >= CAST(? AS DATE) AND f.transaction_date < CAST(? AS DATE){country_where}
     GROUP BY f.customer_key
     HAVING COUNT(CASE WHEN f.transaction_type = 'SALE' THEN 1 END) > 0"""
         dates = (end - timedelta(days=1), start, end)
 
-    return BuiltQuery(sql, tuple(day.isoformat() for day in dates))
+    parameters = tuple(day.isoformat() for day in dates) + tuple(country_parameters)
+    return BuiltQuery(sql, parameters)
 
 
 # ==========================================
@@ -257,6 +269,8 @@ def build_query(plan: QueryPlan) -> BuiltQuery:
     # ======================================
 
     for query_filter in plan.filters:
+        if uses_buyer_profiles(plan) and query_filter.dimension == "country":
+            continue  # Bound inside the buyer aggregation.
 
         definition = catalog.dimensions[
             query_filter.dimension

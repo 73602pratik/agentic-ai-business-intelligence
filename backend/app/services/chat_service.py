@@ -1,6 +1,7 @@
 
 """Advanced multi-agent chat service."""
 
+import json
 import logging
 from collections import OrderedDict
 from threading import Lock
@@ -23,13 +24,14 @@ from app.repositories.conversation_repository import (
     get_completed_response,
     get_conversation,
     get_conversation_messages,
-    get_latest_query_plan,
     save_exchange,
 )
 from app.schemas.analytics import (
     ChatRequest,
     ChatResponse,
 )
+from app.schemas.query_plan import QueryPlan
+from app.security.questions import QuestionPolicyError, is_privileged_request
 from app.semantic.registry import SemanticValidationError
 from app.services.insights_service import (
     generate_anomaly_insights,
@@ -103,6 +105,8 @@ class ChatService:
     ) -> ChatResponse:
 
         checkpoint("context")
+        if is_privileged_request(request.question):
+            raise QuestionPolicyError
         history: list[dict[str, str]] = []
         previous_plan = None
         previous_forecast = None
@@ -146,33 +150,21 @@ class ChatService:
                     {"role": message.role, "content": message.content}
                     for message in previous_messages
                 ]
-                previous_plan = get_latest_query_plan(
-                    session=session,
-                    conversation_id=request.conversation_id,
-                    owner_id=owner_id,
-                )
-                latest_assistant_message = max(
-                    (
-                        message
-                        for message in previous_messages
-                        if message.role == "assistant"
-                    ),
-                    key=lambda message: message.created_at,
-                    default=None,
-                )
-                if latest_assistant_message is not None:
-                    payload = latest_assistant_message.response_payload
-                    if (
-                        isinstance(payload, dict)
-                        and payload.get("selected_agent") == "forecast"
-                    ):
-                        # Avoid inheriting an older historical query.
-                        previous_plan = None
+                # A previous refusal or clarification must not revive an older query.
+                if previous_messages and previous_messages[-1].role == "assistant":
+                    last = previous_messages[-1]
+                    payload = last.response_payload or {}
+                    if not isinstance(payload, dict) or payload.get("status") == "unsupported":
+                        history = []
+                    elif payload.get("status") == "clarification":
+                        history = history[-2:]
+                    elif payload.get("selected_agent") == "forecast":
                         previous_forecast = get_previous_forecast_request(payload)
-                        logger.info(
-                            "Previous forecast context available: %s",
-                            previous_forecast is not None,
-                        )
+                    elif last.query_plan:
+                        previous_plan = QueryPlan.model_validate_json(json.dumps(last.query_plan))
+                        resolved = payload.get("resolved_question")
+                        if len(history) >= 2 and isinstance(resolved, str):
+                            history[-2]["resolved_question"] = resolved
 
             logger.info(
                 "Conversation context loaded | conversation_id=%s | "
@@ -203,6 +195,8 @@ class ChatService:
             previous_plan=previous_plan,
             previous_forecast=previous_forecast,
         )
+        if is_privileged_request(resolved_question):
+            raise IntentValidationError("Invalid context resolution.")
         initial_state: AgentState = {
             "question": resolved_question,
             "status": "pending",

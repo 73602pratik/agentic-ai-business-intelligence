@@ -10,11 +10,14 @@ from pydantic import (
     ValidationError,
 )
 
+from app.agents.forecast_agent import explicit_forecast_decision
+from app.agents.scope import unavailable_metric
 from app.llm.gateway import invoke_llm
 from app.llm.intent import IntentValidationError
-from app.query_engine.planner import explicit_metric_plan
+from app.query_engine.planner import explicit_metric_plan, requested_countries
 from app.schemas.forecast import ForecastRequest
 from app.schemas.query_plan import QueryPlan
+from app.security.questions import is_privileged_request
 
 logger = logging.getLogger(__name__)
 
@@ -167,24 +170,32 @@ def resolve_question(
             "Context resolution skipped | no history")
         return question
 
-    # Reuse only a directly recognized, unfiltered exchange. An older plan may belong
-    # to a different question, so verify it against the immediately preceding turn.
+    # Independent requests should never be rewritten using unrelated prior context.
+    if (
+        explicit_metric_plan(question) is not None
+        or explicit_forecast_decision(question) is not None
+        or unavailable_metric(question) is not None
+    ):
+        return question
+
+    # Match the immediately preceding saved plan, including chained year follow-ups.
     if (
         previous_forecast is None
         and previous_plan is not None
         and len(history) >= 2
         and history[-2]["role"] == "user"
         and history[-1]["role"] == "assistant"
-        and explicit_metric_plan(history[-2]["content"]) == previous_plan
     ):
-        if explicit_metric_plan(question) is not None:
-            return question
+        previous = history[-2].get("resolved_question") or history[-2]["content"]
         followup = re.fullmatch(
-            r"(?:what|how) about ((?:19|20)[0-9]{2})[?.]?", question.strip(), re.IGNORECASE
+            r"(?:what|how) about ((?:19|20)[0-9]{2})[?.]?",
+            " ".join(question.split()), re.IGNORECASE,
         )
-        if followup:
-            # Change just the year, preserving e.g. January through November.
-            return re.sub(r"[0-9]{4}", followup[1], history[-2]["content"])
+        if followup and explicit_metric_plan(previous) == previous_plan:
+            # A range spanning multiple years needs clarification rather than a global replace.
+            if len(re.findall(r"\b(?:19|20)\d{2}\b", previous)) != 1:
+                return question
+            return re.sub(r"\b(?:19|20)\d{2}\b", followup[1], previous)
 
     context_payload = {
         "latest_question": question,
@@ -195,6 +206,7 @@ def resolve_question(
                 "content": message["content"][:1000],
             }
             for message in history[-6:]
+            if not is_privileged_request(message["content"])
         ],
 
         "previous_query_plan": (
@@ -251,6 +263,8 @@ def resolve_question(
             "Context resolution failed validation."
         ) from exc
 
+    if not requested_countries(question).issubset(requested_countries(resolution.resolved_question)):
+        raise IntentValidationError("The resolved question lost a country filter.")
     logger.info(
         "Context resolution completed | question_changed=%s",
         resolution.resolved_question != question,

@@ -31,7 +31,7 @@ uv run alembic current
 cd ..
 ```
 
-Continue with [local development](../README.md#local-development) to launch both services. To run only the API, execute `uv run uvicorn app.main:app --host 127.0.0.1 --port 8000` from `backend/`.
+Continue with [local development](../README.md#local-development) to launch both services. To run only the API, execute `uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-access-log` from `backend/`.
 
 ## Databricks prerequisites
 
@@ -69,6 +69,24 @@ uv run pytest -q
 ```
 
 The integration suite uses a running API and creates conversations. The [CI workflow](../.github/workflows/backend-ci.yml) shows how to run it against a disposable PostgreSQL database with temporary keys. Keep `BI_RUN_LIVE_CHAT` and `BI_RUN_AGENT_EVAL` disabled unless you intend to use Databricks.
+
+### Retail benchmarks
+
+From `backend/` in Git Bash, run the [37 questions](evaluations/benchmark_questions.json) locally with the existing `../data_engineering/data/raw/online_retail_ii.parquet` file. The file is excluded from Git. The optional DuckDB dependency is only used for local evaluation.
+
+```bash
+BI_RUN_LOCAL_BENCHMARKS=1 BI_RUN_AGENT_EVAL=0 uv run --with duckdb python -m pytest -q tests/test_agent_evaluation.py
+```
+
+The [local runner](evaluations/local_retail.py) reconstructs the required retail tables in memory, disables the chat cache and fails on unexpected model calls. It runs the chat workflow and validated SQL without a server, warehouse or saved conversation. Results measure these specific questions on the local data. They do not measure general model accuracy or verify Databricks connectivity.
+
+To check the same cases against a running API, set `BI_TEST_API_KEY` privately and disable its query cache. The default API is `http://127.0.0.1:8000`. Use `BI_TEST_BASE_URL` only for a trusted backend. This option can incur Databricks charges.
+
+```bash
+BI_RUN_LOCAL_BENCHMARKS=0 BI_RUN_AGENT_EVAL=1 uv run python -m pytest -q tests/test_agent_evaluation.py
+```
+
+Use the [frontend model check](../frontend/README.md#quality-checks) to exercise free-form model planning separately. See [request and model safeguards](docs/security/security_policy.md) for the validation rules and limitations.
 
 ## Troubleshooting
 

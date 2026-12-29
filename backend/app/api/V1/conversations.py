@@ -19,6 +19,7 @@ from app.schemas.conversation import (
     MessageResponse,
 )
 from app.security.auth import get_current_user
+from app.security.questions import is_privileged_request
 
 router = APIRouter(
     prefix="/conversations",
@@ -40,6 +41,15 @@ def create_conversation_endpoint(
     owner_id: str = Depends(get_current_user),
 ) -> ConversationResponse:
 
+    # New chat titles are derived from the first prompt in the browser.
+    if is_privileged_request(request.title):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "UNSUPPORTED_REQUEST",
+                "message": "Ask a read-only question about retail sales, products or customers.",
+            },
+        )
     session_factory = get_session_factory()
 
     with session_factory.begin() as session:

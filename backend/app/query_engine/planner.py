@@ -66,45 +66,108 @@ _NUMBERS = "one two three four five six seven eight nine ten".split()
 RANK_COUNT = rf"(?:[1-9][0-9]{{0,2}}|{'|'.join(_NUMBERS)})"
 REVENUE_METRIC = r"(?:net revenue|gross sales|revenue)"
 
+# Exact country labels in the Online Retail II source. Never treat an arbitrary
+# qualifier (such as "France excluding credits") as a country name.
+COUNTRIES = {
+    label.lower(): label
+    for label in (
+        "Australia", "Austria", "Bahrain", "Belgium", "Bermuda", "Brazil", "Canada",
+        "Channel Islands", "Cyprus", "Czech Republic", "Denmark", "EIRE", "European Community",
+        "Finland", "France", "Germany", "Greece", "Hong Kong", "Iceland", "Israel", "Italy",
+        "Japan", "Korea", "Lebanon", "Lithuania", "Malta", "Netherlands", "Nigeria", "Norway",
+        "Poland", "Portugal", "RSA", "Saudi Arabia", "Singapore", "Spain", "Sweden",
+        "Switzerland", "Thailand", "USA", "United Arab Emirates", "United Kingdom", "West Indies",
+    )
+}
+COUNTRIES["uk"] = "United Kingdom"
+_COUNTRY_NAME = rf"(?:the )?({'|'.join(map(re.escape, COUNTRIES))})\b"
+_COUNTRY_SCOPE = re.compile(rf"\b(?:in|for|from|within) {_COUNTRY_NAME}")
+_NEXT_COUNTRY = re.compile(rf"(?:, ?(?:and )?| (?:and|or|vs\.?|versus) ){_COUNTRY_NAME}")
 
-def _ranking_plan(text: str) -> QueryPlan | None:
-    """Only unfiltered, annual top-N requests with an explicit count and measure."""
-    scope = rf"({RANK_COUNT}) (products|countries|customers)"
-    period = r"([a-z ]+) in ((?:19|20)[0-9]{2})"
-    match = re.fullmatch(rf"(?:show|list) (?:me )?(?:the )?top {scope} by {period}", text)
-    if not match:
-        match = re.fullmatch(rf"which {scope} generated the (?:most|highest) {period}", text)
-    if not match:
+
+def requested_countries(question: str) -> set[str]:
+    """Recognize explicitly named scopes even when the full question needs the model."""
+    text = " ".join(question.lower().split())
+    places = set()
+    for match in _COUNTRY_SCOPE.finditer(text):
+        places.add(COUNTRIES[match[1]])
+        end = match.end()
+        while following := _NEXT_COUNTRY.match(text, end):
+            places.add(COUNTRIES[following[1]])
+            end = following.end()
+    return places
+
+
+_YEAR = r"(?:19|20)[0-9]{2}"
+_PERIOD = re.compile(
+    rf" (?:(?:in|for) (?:(?P<month>[a-z]+) )?"
+    rf"|from (?P<first>[a-z]+)(?: (?P<start_year>{_YEAR}))? to (?P<last>[a-z]+) )"
+    rf"(?P<year>{_YEAR})(?: and (?P<second_year>{_YEAR}))?$"
+)
+_SHOW = r"(?:show|list) (?:me )?(?:the )?"
+_COUNT = rf"(?P<count>{RANK_COUNT})"
+_SCOPE = rf"{_COUNT} (?P<group>products|countries|customers)"
+_MEASURE = r"(?P<measure>[a-z ]+)"
+_RANKINGS = (
+    rf"{_SHOW}(?P<order>top|bottom) {_SCOPE} by {_MEASURE}",
+    rf"which {_SCOPE} (?:generated|had|earned|produced) the "
+    rf"(?P<order>most|highest|least|lowest) {_MEASURE}",
+    rf"{_SHOW}{_SCOPE} with the (?P<order>highest|lowest) {_MEASURE}",
+    rf"{_SHOW}{_COUNT} (?P<order>highest|lowest) (?P<measure>{REVENUE_METRIC}) "
+    rf"(?P<group>products|countries)",
+    rf"{_SHOW}{_COUNT} (?P<order>best-selling) (?P<group>products) by {_MEASURE}",
+)
+
+
+def _metric_id(name: str) -> str | None:
+    """Match an entire catalog label, leaving ambiguous aliases to the planner."""
+    catalog = load_catalog()
+    if name == "revenue":
+        return catalog.business.default_revenue_metric
+    matches = [
+        key for key, definition in catalog.metrics.items()
+        if name == definition.name.lower() or name in definition.aliases
+    ]
+    if not matches:
+        return _METRIC_ALIASES.get(name)
+    return matches[0] if len(matches) == 1 else None
+
+
+def _ranking_plan(
+    text: str, start: date, end: date, filters: list[QueryFilter]
+) -> QueryPlan | None:
+    """Require an explicit count, metric and ranking direction."""
+    for pattern in _RANKINGS:
+        match = re.fullmatch(pattern, text)
+        if match:
+            break
+    else:
         return None
-    count, group, measure, year_text = match.groups()
+    count, group, measure = match["count"], match["group"], match["measure"]
     limit = int(count) if count.isdigit() else _NUMBERS.index(count) + 1
     if limit > MAX_ROW_LIMIT:
         return None
-    year = int(year_text)
-    filters = []
     if group == "customers":
         if measure not in _CUSTOMER_RANKINGS:
             return None
         metric = _CUSTOMER_RANKINGS[measure]
-        dimensions = ["customer"]
-        filters = [QueryFilter(dimension="customer", operator="is_not_null")]
-    else:
-        if not re.fullmatch(REVENUE_METRIC, measure):
+        if filters and metric != "customer_monetary_value":
             return None
-        metric = (
-            load_catalog().business.default_revenue_metric
-            if measure == "revenue"
-            else measure.replace(" ", "_")
-        )
+        dimensions = ["customer"]
+        filters = [QueryFilter(dimension="customer", operator="is_not_null"), *filters]
+    else:
+        metric = _metric_id(measure)
+        if metric not in {"net_revenue", "gross_sales"} or (group == "countries" and filters):
+            return None
         dimensions = ["product", "product_description"] if group == "products" else ["country"]
     return QueryPlan(
         metric=metric,
         dimensions=dimensions,
         filters=filters,
-        start_date=date(year, 1, 1),
-        end_date_exclusive=date(year + 1, 1, 1),
+        start_date=start,
+        end_date_exclusive=end,
         order_by=metric,
-        order_direction="desc",
+        order_direction="asc" if match["order"] in {"bottom", "least", "lowest"} else "desc",
         limit=limit,
     )
 
@@ -112,50 +175,76 @@ def _ranking_plan(text: str) -> QueryPlan | None:
 def explicit_metric_plan(question: str) -> QueryPlan | None:
     """Recognize only a complete metric and period. Never discard extra filters or qualifiers."""
     text = " ".join(question.lower().split()).rstrip("?.")
-    if text.startswith(("which ", "list ")) or re.match(r"show (?:me )?(?:the )?top ", text):
-        return _ranking_plan(text)
-    match = re.fullmatch(
-        r"(?:(?:show(?: me)?|what was|what were|what is) (?:our |the )?)?"
-        r"(?P<monthly>monthly )?(?P<metric>[a-z0-9 -]+?)(?P<quarter> by quarter)? "
-        r"(?:(?:in|for) (?:(?P<month>[a-z]+) )?|from (?P<first>[a-z]+) to (?P<last>[a-z]+) )"
-        r"(?P<year>(?:19|20)[0-9]{2})",
-        text,
-    )
-    if not match or (match["monthly"] and match["quarter"]):
+    period = _PERIOD.search(text)
+    if not period:
         return None
-
-    catalog = load_catalog()
-    metrics = {definition.name.lower(): key for key, definition in catalog.metrics.items()}
-    for key in CUSTOMER_METRICS:
-        metrics.update(dict.fromkeys(catalog.metrics[key].aliases, key))
-    segments = match["metric"] in _RFM_SEGMENTS
-    metric = "unique_customers" if segments else (
-        metrics.get(match["metric"]) or _METRIC_ALIASES.get(match["metric"])
-    )
-    if not metric:
+    first_year = int(period["start_year"] or period["year"])
+    last_year = int(period["second_year"] or period["year"])
+    if period["second_year"] and (
+        period["month"] or period["first"] or last_year != first_year + 1
+    ):
         return None
-
-    year = int(match["year"])
     try:
-        first = _MONTHS.index(match["month"] or match["first"] or "january") + 1
-        last = _MONTHS.index(match["month"] or match["last"] or "december") + 1
+        first = _MONTHS.index(period["month"] or period["first"] or "january") + 1
+        last = _MONTHS.index(period["month"] or period["last"] or "december") + 1
     except ValueError:
         return None
-    if first > last:
+    start = date(first_year, first, 1)
+    end = date(last_year + last // 12, last % 12 + 1, 1)
+    if start >= end:
         return None
 
-    dimensions = ["month"] if match["monthly"] else []
-    if match["quarter"]:
+    text = text[:period.start()]
+    filters = []
+    prefix, separator, place = text.rpartition(" in ")
+    if separator:
+        country = COUNTRIES.get(place.removeprefix("the "))
+        if not country:
+            return None
+        text = prefix
+        filters.append(QueryFilter(dimension="country", operator="eq", value=country))
+
+    if not period["second_year"] and text.startswith(("show ", "list ", "which ")):
+        ranking = _ranking_plan(text, start, end, filters)
+        if ranking:
+            return ranking
+
+    match = re.fullmatch(
+        r"(?:(?:show(?: me)?|what was|what were|what is) (?:our |the )?)?"
+        r"(?:(?P<grain>monthly|annual) )?(?P<metric>[a-z0-9 -]+?)"
+        r"(?: (?:grouped )?by (?P<group>quarter|country))?",
+        text,
+    )
+    if not match or (match["grain"] and match["group"]):
+        return None
+    if period["second_year"] and match["grain"] != "annual":
+        return None
+    if match["grain"] == "annual" and (period["month"] or period["first"]):
+        return None
+
+    segments = match["metric"] in _RFM_SEGMENTS
+    metric = "unique_customers" if segments else _metric_id(match["metric"])
+    if not metric:
+        return None
+    dimensions = []
+    if match["grain"]:
+        dimensions = ["month" if match["grain"] == "monthly" else "year"]
+    if match["group"] == "quarter":
         dimensions = ["year", "quarter"]
-    if dimensions and (segments or metric in CUSTOMER_METRICS):
+    if match["group"] == "country":
+        if filters:
+            return None
+        dimensions = ["country"]
+    if (dimensions or filters) and (segments or metric in CUSTOMER_METRICS):
         return None
     if segments:
         dimensions = ["rfm_segment"]
     return QueryPlan(
         metric=metric,
         dimensions=dimensions,
-        start_date=date(year, first, 1),
-        end_date_exclusive=date(year + last // 12, last % 12 + 1, 1),
+        filters=filters,
+        start_date=start,
+        end_date_exclusive=end,
     )
 
 
@@ -352,6 +441,14 @@ def plan_question(
     # Optimize validated analytical query plans
 
     if decision.status == "query" and decision.plan is not None:
+        countries = requested_countries(question)
+        if countries:
+            filters = [item for item in decision.plan.filters if item.dimension == "country"]
+            if len(filters) != 1 or filters[0].operator not in {"eq", "in"}:
+                raise IntentValidationError("The plan did not preserve the country filter.")
+            selected = filters[0].value
+            if set(selected if isinstance(selected, list) else [selected]) != countries:
+                raise IntentValidationError("The plan changed the requested countries.")
         optimized_plan = optimize_query_plan(
             decision.plan
         )
@@ -361,6 +458,18 @@ def plan_question(
             "plan": optimized_plan.model_dump(),
             "message": None,
         })
+
+    else:
+        # A model's free-form explanation can include unverified figures. No query ran.
+        decision = QueryPlanningDecision(
+            status=decision.status,
+            plan=None,
+            message=(
+                "Which metric, period and filters should I use?"
+                if decision.status == "clarification"
+                else "That combination is unavailable. Try one retail metric and a date range."
+            ),
+        )
 
     # Log validated query information
     if decision.plan is not None:
