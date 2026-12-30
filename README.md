@@ -69,6 +69,10 @@ On later runs, only the start command is needed. If a port is occupied, check th
 
 ## Private deployment
 
+For Azure Container Apps with Microsoft Entra authentication and private PostgreSQL,
+follow the [Azure deployment guide](azure/README.md). The following Compose instructions
+are for a self-managed Docker host.
+
 The Compose stack runs a standalone Next.js server, FastAPI and PostgreSQL 18. A one-off migration service applies Alembic revisions before FastAPI starts. Only the frontend is published, on `127.0.0.1:3000` by default.
 
 **First start** — Generate separate passwords and API keys for this installation. The command refuses to overwrite an existing file.

@@ -15,6 +15,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  azure:
+    name: Azure deployment checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise deployment with offline command doubles
+        shell: pwsh
+        run: ./azure/test.ps1
+      - name: Compile Bicep with dummy parameters
+        env:
+          MERIDIAN_DB_PASSWORD: offline-placeholder
+          MERIDIAN_CREDENTIALS: '{}'
+          MERIDIAN_RELEASE: '{"tag":"test","server":"test.invalid","dbHost":"db.invalid","clientId":"test","users":["test"],"publish":false}'
+        run: |
+          az bicep install
+          az bicep build-params --file azure/infra.bicepparam --stdout > /dev/null
+          az bicep build-params --file azure/app.bicepparam --stdout > /dev/null
+
   backend:
     name: Backend and PostgreSQL
     runs-on: ubuntu-24.04
