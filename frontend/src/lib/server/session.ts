@@ -64,7 +64,7 @@ export function setSession(request: NextRequest, response: NextResponse, user: A
   response.cookies.set(COOKIE, value, {
     httpOnly: true,
     sameSite: 'strict',
-    secure: request.nextUrl.protocol === 'https:',
+    secure: Boolean(process.env.BI_PUBLIC_HOST) || request.nextUrl.protocol === 'https:',
     path: '/api',
     maxAge: user ? TTL : 0,
   });

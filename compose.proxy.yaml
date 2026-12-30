@@ -1,0 +1,19 @@
+# Layer over compose.production.yaml behind a host-local authenticated HTTPS proxy.
+# Retain the loopback-only port and keep the API and PostgreSQL unpublished.
+services:
+  frontend:
+    environment:
+      BI_PUBLIC_HOST: ${BI_PUBLIC_HOST:?Set the external hostname without a scheme or path}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          require('node:http').get('http://127.0.0.1:3000/api/session',
+          {headers: {Host: process.env.BI_PUBLIC_HOST}}, res => {
+            let data = '';
+            res.on('data', chunk => data += chunk);
+            res.on('end', () => process.exit(res.statusCode === 200 &&
+              JSON.parse(data).configured === true ? 0 : 1));
+          }).on('error', () => process.exit(1))
