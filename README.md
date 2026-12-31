@@ -8,6 +8,44 @@ Ask questions about retail sales, products and customers. Inspect the result as 
 
 Live chat shows progress as Meridian plans a query, runs it and saves the answer. Choose **Stop waiting** to request cancellation. If the connection drops, **Try again** checks for a saved answer first. Rate any answer with **Helpful** or **Not helpful** and select the same rating again to clear it. Live feedback stays with the conversation. Demo feedback stays in this browser.
 
+## University analytics
+
+Open [University analytics](http://127.0.0.1:3000/university) or use the retail sidebar. Select the campus name to search by name, state abbreviation or IPEDS ID. Choose **Students**, **Faculty** or **Staff** to switch the chart, forecast and test results. **Export CSV** includes all three measures, with separate columns for test predictions.
+
+**Ask Meridian** answers local, rule-based questions about the selected campus. Try “How many students in 2023?”, “Forecast faculty in 2027”, then “What about staff?” or “How did staff change from 2018 to 2023?” It reads the same numbers as the charts. It runs without a retail login, Databricks or a language model.
+
+### Data and model
+
+The [NCES IPEDS surveys](https://nces.ed.gov/ipeds/datacenter/DataFiles.aspx?fromIpeds=true&gotoReportId=7) supply 6,924 campus-years of aggregate headcounts from 2012 to 2023. The sample includes 577 of 822 institutions in the 2023 public four-year sector (`HD2023`, `SECTOR=1`). Requiring positive counts in every year, including test years, favors institutions with continuous coverage. Results describe this group only. The input uses revised CSVs where available.
+
+| Measure | IPEDS definition |
+| --- | --- |
+| Students | Fall enrollment, all students (`EF…A`, `EFALEVEL=1`, `EFTOTLT`) |
+| Faculty | Full-time instructional employees with faculty status (`S…_IS`, `SISCAT=100`, `HRTOTLT`) |
+| Staff | Full-time employees minus all full-time instructional employees (`S…_OC`, `STAFFCAT=2100` minus `2210`, `HRTOTLT`) |
+
+The model fits ridge regression across campuses using log counts and three annual log changes per measure. Growth inputs, targets and predictions are capped at ±0.25 log units to limit extreme changes. Scaling and training for the test use only 2012–2021 counts. Both 2022 and 2023 are predicted from the 2021 cutoff. The benchmark repeats 2021 for both years.
+
+| Test error (WAPE, lower is better) | Students | Faculty | Staff |
+| --- | ---: | ---: | ---: |
+| Ridge regression | 4.190% | 3.741% | 5.162% |
+| Repeat 2021 | 4.186% | 4.141% | 5.660% |
+
+WAPE divides total absolute error by total observed headcount across campuses and both test years. Enrollment did slightly worse than the benchmark. The model is refit through 2023 for five successive annual projections. **All 2024–2028 values are estimates.** The two-year test does not establish accuracy five years ahead.
+
+### Run locally or retrain
+
+The dashboard uses the bundled aggregate file. With frontend dependencies installed, run `npm --prefix frontend run dev` from the repository root for the website alone. If `dev:full` is already running, open the link above without starting a second server.
+
+To rebuild the data and retrain, run these commands in Git Bash from the repository root with [uv](https://docs.astral.sh/uv/) installed.
+
+```bash
+uv run --python 3.12 data_engineering/university.py
+npm --prefix frontend test
+```
+
+The first run downloads 37 official archives to the Git-ignored `data_engineering/data/raw/ipeds/` directory. Later runs reuse the cache and replace `frontend/src/app/university/data.json`. Review the printed scores and any data changes before committing a refreshed snapshot.
+
 ## Customer analytics
 
 Choose **New chat → Customer segments** to explore recency, frequency and monetary value (RFM). The **Metric explorer** also offers seven customer measures alongside unique purchasing customers. Both views count known customers with at least one sale in the selected period. Separate lines on one invoice count as one purchase. Cancellation credits reduce net spend without adding purchases or resetting recency.

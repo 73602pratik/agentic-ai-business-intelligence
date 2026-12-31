@@ -1,4 +1,45 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+
+test('public campus dashboard links history, projections, questions and CSV on mobile', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.getByRole('link', { name: 'University analytics' }).click();
+  await expect(page.getByRole('heading', { name: 'Student enrollment' })).toBeVisible();
+  await page.getByTitle('Change university').click();
+  await page.getByRole('searchbox').fill('Berkeley');
+  await page.getByRole('button', { name: /University of California-Berkeley/ }).click();
+  await page.getByRole('button', { name: /Faculty.*1,954/ }).click();
+  await expect(page.getByRole('heading', { name: 'Faculty forecast' })).toBeVisible();
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Annual trend' })).toContainText('2,120');
+  const file = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const csv = await readFile(await (await file).path(), 'utf8');
+  expect(csv).toContain('110635,2023,Reported,45699,1954,9658,46036,1859,9029');
+  expect(csv).toContain('110635,2028,Forecast,47129,2120,10828,,,');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Chart', exact: true }).click();
+  await expect(page.locator('.recharts-surface').first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.getByRole('button', { name: 'Ask Meridian' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Forecast faculty in 2027' }).click();
+  await expect(dialog).toContainText('2,089 in 2027 (forecast)');
+  const question = dialog.getByRole('textbox');
+  await question.fill('What about staff?');
+  await question.press('Enter');
+  await expect(dialog).toContainText('10,588 in 2027 (forecast)');
+  await question.fill('Show staff salaries in 2023');
+  await question.press('Enter');
+  await expect(dialog).toContainText('Ask about students, faculty or staff');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('heading', { name: 'Staff forecast' })).toBeVisible();
+  await page.goto('/university');
+  await expect(page.getByRole('heading', { name: 'Student enrollment' })).toBeVisible();
+});
 
 test('demo answer feedback survives a reload and can be changed or cleared', async ({ page }, info) => {
   await page.goto('/');

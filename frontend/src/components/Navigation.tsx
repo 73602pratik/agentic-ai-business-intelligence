@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Link from 'next/link';
 import {
   Bookmark,
   ChartNoAxesCombined,
@@ -7,6 +8,7 @@ import {
   CircleHelp,
   Download,
   FileText,
+  GraduationCap,
   MessageSquare,
   PanelLeft,
   Plus,
@@ -79,6 +81,10 @@ export function Navigation({
           <ChartNoAxesCombined />
           Metric explorer
         </button>
+        <Link href="/university" prefetch={false}>
+          <GraduationCap />
+          University analytics
+        </Link>
       </nav>
       <div className="history">
         <h2>Recent chats</h2>
