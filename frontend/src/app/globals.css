@@ -100,6 +100,7 @@ main {
   gap: 3px;
 }
 .navigation button,
+.navigation a,
 .sidebar-footer button,
 .history-row button:first-child {
   display: flex;
@@ -145,6 +146,7 @@ main {
   stroke-width: 2;
 }
 .navigation button:hover,
+.navigation a:hover,
 .sidebar-footer button:hover,
 .history-row:hover,
 .icon-btn:hover,

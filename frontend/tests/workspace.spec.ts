@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 test('demo answer feedback survives a reload and can be changed or cleared', async ({ page }, info) => {
   await page.goto('/');
